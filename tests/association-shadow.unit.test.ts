@@ -63,6 +63,34 @@ it('does not promote ordinary English words or ambiguous identifiers',()=>{
   expect(recallMemories(cwd,'primary','build 现在怎么接')).toEqual([]);
 });
 
+it('observes each turn once across topic changes and native retries, and skips disabled memory',async()=>{
+  const cwd=temp(), calls:string[]=[];
+  changeMemory(cwd,'primary',{action:'create',requestId:'prior-failure',type:'lesson',content:'PROBE_X 全量读入导致内存超限'});
+  const adapter:AgentAdapter={
+    kind:'codex',capabilities:{supportsNativeResume:true,supportsReadOnly:true},
+    async checkAvailable(){return {ok:true};},
+    async *invoke(req){
+      calls.push(req.prompt);
+      if (req.sessionId && calls.length===2) {yield {type:'error',message:'session not found'}; return;}
+      yield {type:'session_init',sessionId:'native-'+calls.length};
+      yield {type:'text_delta',text:'ok'};
+      yield {type:'done',finalText:'ok'};
+    },
+  };
+  const room=new BrainstormRoom({cwd,store:new SessionStore(cwd),adapters:new Map([[adapter.kind,adapter]]),
+    config:{...DEFAULT_CONFIG,nativeContextDedup:true,associationMode:'shadow',
+      agents:[{id:'one',name:'one',role:'review',aliases:['@one'],enabled:true,adapter:adapter.kind}]}});
+  await room.sendUserMessage('@one 先核对标题');
+  await room.sendUserMessage('@one 一次把所有图片读进来可以吗');
+  expect(calls).toHaveLength(3);
+  expect(room.getAssociationStats()).toEqual({queries:2,candidates:1});
+  await room.sendUserMessage('@one 改聊天气');
+  room.setProjectMemoryEnabled(false);
+  await room.sendUserMessage('@one 一次把所有图片读进来可以吗');
+  expect(room.getAssociationStats()).toEqual({queries:3,candidates:1});
+  expect(calls.join('')).not.toContain('PROBE_X');
+});
+
 it('checks evidence after indexing and does not return a replaced incident',()=>{
   const cwd=temp(), store=new SessionStore(cwd), content='全量读入导致内存超限';
   const msg={id:'msg',seq:1,role:'user' as const,senderId:'u',senderName:'U',timestamp:1,content};
