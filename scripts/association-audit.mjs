@@ -1,4 +1,4 @@
-// node --import tsx scripts/association-audit.mjs [--baseline]
+// node --import tsx scripts/association-audit.mjs [--baseline] [--followup] [--validation] [--details]
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,5 +34,8 @@ if (process.argv.includes('--baseline')) {
 report('PR1', store, false);
 report('PR1+PR2', store, true);
 if (process.argv.includes('--followup')) {
-  report('PR1+PR2 (fresh P/N, shared D/L)', store, true, await import('../tests/association-followup.mjs'));
+  report('PR1+PR2 (follow-up P/N, shared D/L)', store, true, await import('../tests/association-followup.mjs'));
+}
+if (process.argv.includes('--validation')) {
+  report('PR1+PR2 (validation P/N, shared D/L)', store, true, await import('../tests/association-validation.mjs'));
 }

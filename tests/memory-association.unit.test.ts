@@ -6,6 +6,7 @@ import { changeMemory, readMemories, memoryLog, recallMemories, evidence } from 
 import { SessionStore } from '../src/core/store.js';
 import * as memoryQuery from '../src/core/memory-query.js';
 import { MemoryState } from '../src/core/memory-store.js';
+import { RiskIndex } from '../src/core/memory-association.js';
 
 const dirs: string[] = [];
 function temp() {
@@ -68,12 +69,12 @@ it('stops cold backfill at its deadline without exposing a partial index, then r
     id,revision:1,root:'primary',type:'lesson',status:'active',content,reason:'',files:[],topics:[],updatedAt:1,pinned:false,
   }]});
   const advance=vi.spyOn(performance,'now').mockReturnValueOnce(0).mockReturnValueOnce(1).mockReturnValue(60);
-  const iterate=vi.spyOn(state.entries,'values');
+  const update=vi.spyOn(RiskIndex.prototype,'update');
   try {
     expect(state.associations('primary','全量加载图片',()=>true)).toEqual([]);
-    expect(iterate.mock.results[0]?.value.next().done).toBe(false);
+    expect(update).toHaveBeenCalledTimes(1);
   } finally {
-    advance.mockRestore(); iterate.mockRestore();
+    advance.mockRestore(); update.mockRestore();
   }
   expect(state.associations('primary','全量加载图片',()=>true).map(c=>c.id)).toEqual(['a','b']);
 });

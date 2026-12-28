@@ -492,7 +492,7 @@ function emptyReport() {
     direct: { total: 0, correct: 0 },
     positive: { total: 0, directTop2: 0, direct: 0, shadowTop2: 0, union: 0, directOnly: 0,
       shadowOnly: 0, missed: 0, oversized: 0 },
-    negative: { total: 0, falseShadow: 0 },
+    negative: { total: 0, falseShadow: 0, directNonempty: 0, unionNonempty: 0 },
     lifecycle: { total: 0, passed: 0 },
     failed: { direct: [], directPositive: [], shadowPositive: [], unionPositive: [], negative: [], lifecycle: [] },
     groups: {},
@@ -580,7 +580,9 @@ export function runHoldout(store, lookup, followup) {
       for (const prior of [history].flat()) f.lesson(prior);
       for (const query of questions) {
         const id = next('N', report.negative, counts, query);
-        const { shadow } = evaluate(f.cwd, query);
+        const { hits, shadow } = evaluate(f.cwd, query);
+        if (hits.length) report.negative.directNonempty++;
+        if (hits.length || shadow.length) report.negative.unionNonempty++;
         if (shadow.length) { report.negative.falseShadow++; failed.negative.push(id); }
         else counts.passed++;
       }
