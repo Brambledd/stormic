@@ -539,6 +539,10 @@ export class WorkspaceRuntime {
       adapters: this.adapters,
       cwd: binding.cwd,
       memoryCwd: this.cwd,
+      canReadMemorySource: id => {
+        const source = this.rooms.get(id);
+        return !this.deleting.has(id) && (!source || (source.isAcceptingWork && !source.strictBlind));
+      },
       checkpointStorageDir: join(this.cwd, dataDirName(this.cwd), 'checkpoints'),
       inboxStorageDir: join(this.cwd, dataDirName(this.cwd), 'runtime'),
       executionRootId: binding.rootId,

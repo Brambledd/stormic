@@ -2802,6 +2802,7 @@ export class BrainstormRoom {
       const requestNotes = scenario === 'free-pass' && !!preCheckpoint && !preCheckpoint.skippedReason;
       let acceptRecallRequest = false;
       let rebuild: { hits: ReturnType<typeof recallMemories>; source: TurnPromptSummary['memoryQuerySource'] } | undefined;
+      let observed = false;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const attemptStartedAt = Date.now();
         accumulated = '';
@@ -2867,8 +2868,9 @@ export class BrainstormRoom {
           const stats = { unavailable: 0, oversized: 0, conditionSkipped: false };
           try {
             memoryHits = recallMemories(this.memoryCwd, this.executionRootId, query, stats, this.canReadMemorySource);
-            if (this.config.associationMode === 'shadow' && !cleanReEval && query.trim() &&
+            if (!observed && this.config.associationMode === 'shadow' && !cleanReEval && query.trim() &&
                 (lead || !scenario.startsWith('goal-'))) {
+              observed = true;
               try {
                 const candidates = readMemories(this.memoryCwd).associations(
                   this.executionRootId, query, this.canReadMemorySource, new Set(memoryHits.map(hit => hit.id)));

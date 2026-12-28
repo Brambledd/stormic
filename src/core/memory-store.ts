@@ -251,12 +251,10 @@ export class MemoryState {
     let index = this.risks.get(root);
     if (index?.ruleVersion !== RULE_VERSION) {
       // Backfill once from the replayed state. Off mode does no concept extraction.
-      index = new RiskIndex();
-      for (const item of this.entries.values()) {
-        if (item.root === root) index.update(item);
-      }
+      index = new RiskIndex(this.entries.values());
       this.risks.set(root, index);
     }
+    if (!index.backfill(root, deadline)) return [];
     return index.lookup((id, revision) => {
       if (direct?.has(id)) return false;
       const item = this.entries.get(id);
@@ -611,13 +609,15 @@ export function changeMemory(cwd: string, root: string, input: MemoryInput, sour
       let decisionKey: string | undefined;
       let appliesWhen: AppliesWhen | undefined;
       let aliases: string[] | undefined;
-      if (type === 'decision') {
-        try {
-          decisionKey = assignDecisionKey(input.decisionKey, replace ? old?.decisionKey : base?.decisionKey);
-          appliesWhen = normalizeAppliesWhen(input.appliesWhen !== undefined ? input.appliesWhen : (replace ? old?.appliesWhen : base?.appliesWhen));
-        } catch (err) {
-          throw new MemoryError(err instanceof Error ? err.message : '决策条件无效');
+      try {
+        if (type === 'decision') decisionKey = assignDecisionKey(input.decisionKey, old?.decisionKey);
+        if (type !== 'constraint') {
+          appliesWhen = normalizeAppliesWhen(input.appliesWhen !== undefined ? input.appliesWhen : old?.appliesWhen);
         }
+      } catch (err) {
+        throw new MemoryError(err instanceof Error ? err.message : '记忆条件无效');
+      }
+      if (decisionKey) {
         aliases = tags(input.aliases ?? base?.aliases ?? []);
         if (status === 'active') {
           const conflicts = findDecisionConflicts(
@@ -652,9 +652,9 @@ export function changeMemory(cwd: string, root: string, input: MemoryInput, sour
           invalidationCondition: clean(input.invalidationCondition ?? base?.invalidationCondition ?? '', 240),
           deadEndRef: cleanRef(input.deadEndRef ?? base?.deadEndRef),
         } : {}),
+        ...(appliesWhen ? { appliesWhen } : {}),
         ...(type === 'decision' ? {
           decisionKey,
-          ...(appliesWhen ? { appliesWhen } : {}),
           ...(aliases?.length ? { aliases } : {}),
         } : {}),
         reason: clean(input.reason ?? base?.reason ?? '', 500),
@@ -693,7 +693,7 @@ function memoryLine(type: MemoryType, content: string, entry?: Entry) {
     : '历史意见，' + source + '未经实验核实';
   const fields = [label + '（' + status + '） ' + JSON.stringify(content)];
   if (entry?.reason) fields.push('原因 ' + JSON.stringify(entry.reason));
-  if (entry?.type === 'decision' && entry.appliesWhen) {
+  if (entry?.appliesWhen) {
     fields.push('适用条件 ' + JSON.stringify(`${entry.appliesWhen.dimension}=${entry.appliesWhen.value}`));
   }
   if (entry?.invalidationCondition) fields.push('重试条件 ' + JSON.stringify(entry.invalidationCondition));
