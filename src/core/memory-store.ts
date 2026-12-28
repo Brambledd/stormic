@@ -352,10 +352,17 @@ export class MemoryState {
   // An empty map means the explicit code failed closed. Null permits ordinary search.
   resolveCodes(root: string, query: string, visible: (entry: Entry) => boolean,
       stats?: Pick<RecallStats, 'conditionSkipped'>) {
-    const text = key(query.slice(0, 2000)).replace(/(?:env(?:ironment)?|环境)\s*[:=]\s*[a-z0-9_-]+/g, ' ');
+    const bounded = query.slice(0, 2001).normalize('NFKC');
+    const truncated = /[a-z0-9_./\\-]/i.test(bounded[2000] ?? '');
+    const text = key(bounded.slice(0, 2000)).replace(/(?:env(?:ironment)?|环境)\s*[:=]\s*[a-z0-9_-]+/g, ' ');
+    const complete = truncated ? text.replace(/[a-z0-9_./\\-]+$/, '') : text;
     const resolved = new Map<string, Hit>();
-    let explicit = false;
-    for (const token of new Set(codeTokens(text))) {
+    // An unknown or embedded ID must not fall through to the same topic on a
+    // replacement whose body no longer contains the original code.
+    const numbered = /[a-z][a-z_-]*\d{2,}/.test(text);
+    let explicit = numbered;
+    for (const token of new Set(codeTokens(complete))) {
+      if (numbered && !/\d/.test(token)) continue;
       const endpoints = new Map<string, Hit>();
       for (const id of this.codes.get(token) ?? []) {
         const entry = this.entries.get(id)!;
@@ -377,14 +384,6 @@ export class MemoryState {
     return explicit ? resolved : null;
   }
 
-  private nearCode(entry: Entry, normalized: string) {
-    for (const code of decisionCodes(entry)) {
-      if (normalized.includes(code) || (/\d/.test(code) &&
-          codeTokens(normalized).some(t => /\d/.test(t) && code.startsWith(t)))) return true;
-    }
-    return false;
-  }
-
   search(root: string, query: string, limit = 5,
       visible: (entry: Entry) => boolean = () => true, stats?: RecallStats,
       codes = this.resolveCodes(root, query, visible, stats)): Hit[] {
@@ -403,7 +402,7 @@ export class MemoryState {
     const ranked: (Hit & { score: number })[] = [];
     for (const [id, count] of matches) {
       const entry = this.entries.get(id)!;
-      if (entry.type === 'decision' && (codes || this.nearCode(entry, normalized))) continue;
+      if (entry.type === 'decision' && codes) continue;
       const exact = this.labels.get(id)?.find(t => normalized.includes(t));
       if (!exact && count < threshold) continue;
       if (!visible(entry) || this.hasConflict(entry)) continue;
@@ -458,7 +457,6 @@ export class MemoryState {
     const resolved: (Hit & { score: number })[] = [];
     const seenCurrent = new Set<string>();
     for (const [id, count] of matches) {
-      if (this.nearCode(this.entries.get(id)!, normalized)) continue;
       const exact = this.supersededLabels.get(id)?.find(t => normalized.includes(t));
       // An explicit condition can add multiple terms to a one-token old decision.
       if (!exact && count < threshold && !words.has(key(this.entries.get(id)!.content))) continue;

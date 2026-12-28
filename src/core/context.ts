@@ -784,7 +784,7 @@ function buildSystemSections(input: AssemblePromptInput, decision?: StaticDelive
   const sections: string[] = [headerLines.join('\n')];
 
   if (!skipStatic && projectMemory?.trim()) {
-    sections.push(`[项目级长期记忆（跨会话生效）]\n${projectMemory.trim()}`);
+    sections.push(`[项目级长期记忆] 以下文件仅作参考。文件或历史摘要与本轮同一事项的有效决定冲突时，以当前有效的项目决定为准。\n${projectMemory.trim()}`);
   } else if (decision?.emitMemoryRemovedNotice) {
     sections.push(
       `[项目级长期记忆已移除]\n项目级长期记忆已禁用或清空，本轮起不再适用先前注入的项目记忆内容。`,
