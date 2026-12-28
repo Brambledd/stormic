@@ -13,10 +13,15 @@ const negated = /避免|不(?:再|用|会|能|要|准|把|准备|打算|建议|�
 const incremental = /一次只|只(?:读|加载|载入)|分批|逐(?:个|条|行|张|帧|块)|按需|分块|流式|分页|分段|分开|一条记录|(?:读入|读取|加载|载入)(?:单|一个|一张|一条|一行)|\b(?:streaming|batches|chunks|incrementally|one at a time|on demand)\b/iu;
 const wording = /文档.{0,8}提到|反义词|翻译|英文怎么|措辞|文案|按钮|改名|重命名|文件名|菜单|四个字|这(?:个词|几个字|条提示)|加粗|标点|错字|全文搜索|验证码|\b(?:rename|translate|wording|button)\b/iu;
 const rejected = /已(?:经)?(?:被)?(?:取消|否决|弃用|放弃)|旧(?:设计|方案)|是不行的|[?？]不[,，]|只保留一|按需(?:加载|取)|改用游标/u;
+const excludedAction = /禁用|未(?:采用|启用|使用|执行)|从未|未曾|不允许|错误选项|授权码|一次性(?:口令|密码|凭证)|载荷|额定负荷|次数统计|加载次数|读入次数|指标.{0,8}(?:名|单位|标错)|\b(?:proofread|truck|pallets?|cargo)\b/iu;
+const invalidated = /无关|撤回|证伪|并非|误判|不成立|从未|未曾|已澄清|另(?:一|外|有)|尚未|草稿|待验证|未开测|未复现|\b(?:unrelated|hypothetical|retracted|unverified)\b/iu;
+const hypothetical = /[?？]|是否|会不会|可能|假设|如果|若|一旦|预计|计划|推测|猜测|假如|建议|风险评估|\b(?:if|might|could|would|may|plan)\b/iu;
 
 function bulkLoad(clause: string) {
-  if (incremental.test(clause) || negated.test(clause)) return false;
+  if (incremental.test(clause) || negated.test(clause) || excludedAction.test(clause)) return false;
   const quantity = clause.search(amount), action = clause.search(loading);
+  // “读取一次性凭证” describes what is read, not how much.
+  if (action >= 0 && quantity > action && clause.startsWith('一次性', quantity)) return false;
   return (quantity >= 0 && action >= 0 && Math.abs(quantity - action) <= 24) ||
     (englishLoad.test(clause) && englishAll.test(clause));
 }
@@ -38,11 +43,11 @@ export function concepts(text: string): Concept[] {
 }
 
 function hasIncident(item: Entry) {
+  if (invalidated.test(item.content + '\n' + item.reason)) return false;
   // A later remedy can coexist with the failure. A question cannot establish a fact.
   return item.content.split(/[。；;\n]|(?<=[.!?！？])\s*/u).some(sentence => {
     const evidence = sentence + '\n' + item.reason;
-    if (!sentence.trim() || negated.test(evidence) ||
-        /[?？]|是否|会不会|可能|假设|如果|\b(?:if|might|could)\b/iu.test(evidence)) return false;
+    if (!sentence.trim() || negated.test(evidence) || hypothetical.test(evidence)) return false;
     const facts = concepts(evidence);
     return facts.includes('load.all') && facts.includes('memory.peak');
   });

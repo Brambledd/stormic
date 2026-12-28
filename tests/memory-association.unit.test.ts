@@ -27,6 +27,26 @@ const negatives = [
 ];
 const content = '订单全量读入造成峰值内存超限';
 
+it.each([
+  ['若一次性加载图集后内存超限，记录日志','尚未测试'],
+  ['全量加载了订单，性能正常','另一台机器内存超限'],
+  ['全量导入运行完成','OOM 与这次操作无关'],
+  ['全量读取造成内存超限。该结论已被撤回。',''],
+  ['全量读取过去被认为导致 OOM，现已证伪',''],
+  ['全量读入后没有内存超限。',''],
+])('does not index counterfactual or unrelated evidence: %s',(body,reason)=>{
+  const cwd=temp();
+  changeMemory(cwd,'primary',{action:'create',requestId:'counterfact',type:'lesson',content:body,reason});
+  expect(observe(cwd,'全量读取图片')).toEqual([]);
+});
+
+it.each(['对试验台一次性加载到最大载荷','全量加载的次数统计在哪看','一次性加载是错误选项',
+  '把全量加载耗时这个指标换个名字','禁用一次性加载','请读取一次性授权码','全量加载并未启用'])(
+  'separates measurements, physical loads and text from data loading: %s',query=>{
+    const cwd=temp(); seed(cwd);
+    expect(observe(cwd,query)).toEqual([]);
+  });
+
 it.each(['lesson','dead_end'] as const)('keeps explicit conditions on %s across edits, replacement and replay',type=>{
   const cwd=temp();
   changeMemory(cwd,'primary',{action:'create',type,requestId:'prod-only',content,
