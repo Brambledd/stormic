@@ -32,7 +32,7 @@ it.each(['R731','R731 现在怎么接？','请复核ｒ７３１。','R731.','�
     expect(first?.line).not.toMatch(/蓝线|已确认|历史意见/);
   });
 
-it.each(['R7310','XR731','R731-v2','R731_test','r731.log','x/R731'])(
+it.each(['R7310','XR731','R731-v2','R731_test','r731.log','x/R731','R731‑1'])(
   'does not select similar codes from matching labels or wording: %s', code => {
     const cwd = temp();
     changeMemory(cwd,'primary',{action:'create',requestId:'route-id',aliases:['R731'],topics:['订单导入'],content:'订单导入蓝线'});
@@ -64,6 +64,26 @@ it('recognizes a mixed-case project codename and preserves ordinary topic matche
     changeMemory(cwd,'primary',{action:'create',requestId:'test-word-'+i,content});
   expect(recallMemories(cwd,'primary','Orion 怎么接？')[0]?.line).toContain('绿线');
   expect(recallMemories(cwd,'primary','hello 发票打印').map(h=>h.line)).toEqual([expect.stringContaining('发票打印')]);
+});
+
+it.each(['别用生产环境','not prod environment','不要在生产环境','排除 env=prod'])(
+  'withholds negated environment %s', phrase => {
+    const cwd=temp();
+    changeMemory(cwd,'primary',{action:'create',requestId:'only-prod',content:'R731 蓝线',appliesWhen:{dimension:'env',value:'prod'}});
+    expect(recallMemories(cwd,'primary','R731 '+phrase)).toEqual([]);
+  });
+
+it.each(['R7310 要用 UTF8 吗','R7310 订单导入用 v2','R7310 要用 base64 吗','Orion.log','x/Orion','R7.log'])(
+  'does not use technical terms or paths as alternative identifiers for %s', query => {
+    const cwd=temp();
+    changeMemory(cwd,'primary',{action:'create',requestId:'tech-words',content:'R731 订单导入走蓝线，用 v2 处理 UTF8 和 base64',aliases:['Orion','R7']});
+    expect(recallMemories(cwd,'primary',query)).toEqual([]);
+  });
+
+it.each(['发票打印需要base64编码吗','发票打印 src/file64.ts'])('retains a normal unrelated topic for %s',query=>{
+  const cwd=temp();
+  changeMemory(cwd,'primary',{action:'create',requestId:'topic-key',content:'用黑白',topics:['发票打印']});
+  expect(recallMemories(cwd,'primary',query)[0]?.line).toContain('用黑白');
 });
 
 it('does not use shared environment terms to bypass a denied old code', () => {
