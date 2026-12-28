@@ -27,6 +27,38 @@ const negatives = [
 ];
 const content = '订单全量读入造成峰值内存超限';
 
+it.each([
+  '能不能一次性加载图片？','要不要把照片整个放到内存里？','把整份音频都读到内存里会不会很占空间？',
+  '能把所有帧一起放进 RAM 吗？','将全套物料一次性放入内存是否可行？',
+  '能把所有文件一股脑儿都读进来吗','直接将全部样本驻留在内存里怎么样？',
+  'Can we read the entire archive into RAM?', 'What about loading all the textures at once?',
+])('recognizes questions about bulk loading: %s', query=>{
+  const cwd=temp(); seed(cwd);
+  expect(observe(cwd,query)).toHaveLength(1);
+});
+
+it.each(['一次只读取一张图片','每次只加载一张，所有图片分开处理','全量加载图片的按钮颜色',
+  '索引全部更新后再加载一条记录','全量读取的英文怎么说','Do not load all thumbnails at once'])(
+  'does not connect an incidental phrase to a risk: %s', query=>{
+    const cwd=temp(); seed(cwd);
+    expect(observe(cwd,query)).toEqual([]);
+  });
+
+it('recognizes a failed attempt even when the next sentence describes the remedy',()=>{
+  const cwd=temp();
+  changeMemory(cwd,'primary',{action:'create',requestId:'remedied',type:'dead_end',
+    content:'全量加载订单导致内存溢出。后来改用流式读取。'});
+  expect(observe(cwd,'全量读取图片')).toHaveLength(1);
+});
+
+it.each(['全量读入没有导致 OOM','不能证明全量加载会造成内存超限','全量读取订单。另一个项目发生内存溢出。',
+  '全量读取正常，未见内存超限','全量读入后内存并未超限','全量读入会导致内存溢出吗？'])(
+  'requires both facts about the same incident: %s', text=>{
+    const cwd=temp();
+    changeMemory(cwd,'primary',{action:'create',requestId:'uncertain',type:'lesson',content:text});
+    expect(observe(cwd,'能全量加载图片吗')).toEqual([]);
+  });
+
 it('keeps the original question separate from inferred concepts and ignores generated plans', () => {
   const query = memoryQuery.buildGoalMemoryQuery({title:'相册', goal:'全量加载图片', plan:'生产环境', summary:'env=prod'});
   expect(memoryQuery.buildAssociationQuery(query)).toEqual({

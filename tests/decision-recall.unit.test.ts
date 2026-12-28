@@ -48,6 +48,24 @@ it('rejects multiple visible endpoints even when one is a direct alias', () => {
   expect(recallMemories(cwd,'primary','R731')).toEqual([]);
 });
 
+it.each(['R7310','R732','x/R731','R731.log','R7310 prod environment','x'.repeat(1995)+' R7310'])(
+  'does not fall back to a replacement by topic for a different code (%#)', token => {
+    const cwd = temp();
+    changeMemory(cwd,'primary',{action:'create',requestId:'old-code',content:'PROD R731 走蓝线'});
+    const old = readMemories(cwd).list('primary')[0]!;
+    changeMemory(cwd,'primary',{action:'replace',requestId:'new-code',id:old.id,revision:1,
+      content:'订单导入走绿线',topics:['订单导入']});
+    expect(recallMemories(cwd,'primary',token+' 订单导入')).toEqual([]);
+  });
+
+it('recognizes a mixed-case project codename and preserves ordinary topic matches', () => {
+  const cwd = temp();
+  for (const [i,content] of ['Orion 走绿线','HELLO 教程','发票打印'].entries())
+    changeMemory(cwd,'primary',{action:'create',requestId:'test-word-'+i,content});
+  expect(recallMemories(cwd,'primary','Orion 怎么接？')[0]?.line).toContain('绿线');
+  expect(recallMemories(cwd,'primary','hello 发票打印').map(h=>h.line)).toEqual([expect.stringContaining('发票打印')]);
+});
+
 it('does not use shared environment terms to bypass a denied old code', () => {
   const cwd = temp(), store = new SessionStore(cwd);
   const m = { id:'m',seq:1,role:'user' as const,senderId:'u',senderName:'U',timestamp:1,content:'原编号 R731'};
@@ -75,6 +93,7 @@ it('ranks a current decision above an old project file in both prompt formats', 
     config:{...DEFAULT_CONFIG,agents:[{id:'one',name:'one',role:'review',aliases:['@one'],enabled:true,adapter:adapter.kind}]}});
   await room.sendUserMessage('@one R731 现在怎么接？');
   expect(calls).toHaveLength(2);
+  expect(JSON.parse(calls[1]!).system).toContain('以当前有效的项目决定为准');
   for (const text of calls) {
     expect(text).toContain('R731 走绿线');
     expect(text).toContain('以当前有效的项目决定为准');
