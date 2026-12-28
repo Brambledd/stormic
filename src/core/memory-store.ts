@@ -255,7 +255,7 @@ export class MemoryState {
       this.risks.set(root, index);
     }
     if (!index.backfill(root, deadline)) return [];
-    return index.lookup((id, revision) => {
+    return index.lookup(original, (id, revision) => {
       if (direct?.has(id)) return false;
       const item = this.entries.get(id);
       return item?.root === root && item.status === 'active' && item.revision === revision &&
