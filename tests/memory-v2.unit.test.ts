@@ -80,7 +80,7 @@ it('binds real evidence, refuses stale content, ignores quoted instructions', ()
   expect(readEvidence(cwd,ref)).toBeUndefined();
 });
 
-function rooms() {
+function rooms(canReadMemorySource?: (sessionId: string) => boolean) {
   const cwd = temp();
   const agent = { id: 'one', name: 'one', adapter: 'codex', aliases: ['@one'], role: 'review', enabled: true };
   writeFileSync(join(cwd, 'brainstormic.config.json'), JSON.stringify({
@@ -99,7 +99,7 @@ function rooms() {
     },
   };
   const open = (existingSession?: SessionRecord) => new BrainstormRoom({
-    config, cwd, store, existingSession, adapters: new Map([['codex', adapter]]),
+    config, cwd, store, existingSession, canReadMemorySource, adapters: new Map([['codex', adapter]]),
   });
   return { cwd, store, calls, open, config };
 }
@@ -182,4 +182,20 @@ it('matches only relevant files and turns the first bound code note into a revie
   changeMemory(cwd, root, { ...initial, ...fields });
   expect(recallMemories(cwd, root, '修改 src/core/other.ts')).toHaveLength(0);
   expect(recallMemories(cwd, root, '修改 src/core/history.ts')).toHaveLength(1);
+});
+
+it('drops sourced recall and native reuse when the source becomes inaccessible', async () => {
+  let allowed = true;
+  const { cwd, calls, open } = rooms(() => allowed);
+  const source = open();
+  await source.sendUserMessage('@one 记住' + initial.content);
+  const candidate = readMemories(cwd).list(root)[0]!;
+  changeMemory(cwd, root, { action: 'confirm', id: candidate.id, revision: 1, requestId: 'access01' });
+  const room = open();
+  await room.sendUserMessage('@one 优化跨室拖动');
+  expect(calls.at(-1)?.prompt).toContain('原文可查');
+  allowed = false;
+  await room.sendUserMessage('@one 优化跨室拖动');
+  expect(calls.at(-1)?.prompt).not.toContain(initial.content);
+  expect(calls.at(-1)?.sessionId).toBeUndefined();
 });

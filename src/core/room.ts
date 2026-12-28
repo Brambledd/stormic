@@ -135,6 +135,7 @@ export interface BrainstormRoomOptions {
   readonly executionRootId?: string;
   readonly bindingRevision?: number;
   readonly memoryCwd?: string;
+  readonly canReadMemorySource?: (sessionId: string) => boolean;
   readonly checkpointStorageDir?: string;
   readonly inboxStorageDir?: string;
   readonly executionAvailable?: boolean;
@@ -174,6 +175,7 @@ interface TurnExecutionOptions {
   readonly hop: number;
   readonly phase?: string;
   readonly goalStateBlock?: string;
+  readonly goalMemoryQuery?: string;
   readonly goalRulesOverride?: string;
   readonly allowGoalProposal?: boolean;
   readonly taskInstruction?: string;
@@ -486,6 +488,7 @@ export class BrainstormRoom {
   private readonly workspaceLease: WorkspaceLease;
   private readonly coordinator: WorkspaceCoordinator;
   private readonly memoryCwd: string;
+  private readonly canReadMemorySource: (sessionId: string) => boolean;
   private readonly executionRootId: string;
   private bindingRevision: number;
   private executionAvailable: boolean;
@@ -569,6 +572,12 @@ export class BrainstormRoom {
     this.executionAvailable = options.executionAvailable ?? true;
     this.executionUnavailableReason = options.executionUnavailableReason;
     this.store = options.store;
+    this.canReadMemorySource = id => {
+      try {
+        if (options.canReadMemorySource && options.canReadMemorySource(id) !== true) return false;
+        return !!this.store?.version(id);
+      } catch { return false; }
+    };
     this.checkpoints = new CheckpointManager(this.cwd, options.checkpointStorageDir);
     this.loopTracker = new PassLoopTracker(options.config.pingPongThreshold);
 
@@ -1663,7 +1672,7 @@ export class BrainstormRoom {
     if (generation !== 'unavailable' && generation === this.activeCompaction.memoryGeneration) return this.activeCompaction;
   }
 
-  private memoryBindingValid(binding: NativeSessionBinding) {
+  private memoryBindingValid(binding: Pick<NativeSessionBinding, 'memoryUncertain' | 'memoryDelivery'>) {
     if (binding.memoryUncertain) return false;
     if (!binding.memoryDelivery?.length) return true;
     if (!this.isProjectMemoryEnabled()) return false;
@@ -1672,7 +1681,7 @@ export class BrainstormRoom {
       return binding.memoryDelivery.every(({ id, revision }) => {
         const item = entries.get(id);
         return item?.root === this.executionRootId && item.status === 'active' && item.revision === revision &&
-          (!item.source || !!readEvidence(this.memoryCwd, item.source));
+          (!item.source || (this.canReadMemorySource(item.source.sessionId) && !!readEvidence(this.memoryCwd, item.source)));
       });
     } catch { return false; }
   }
@@ -2780,6 +2789,7 @@ export class BrainstormRoom {
 
       const requestNotes = scenario === 'free-pass' && !!preCheckpoint && !preCheckpoint.skippedReason;
       let acceptRecallRequest = false;
+      let rebuild: { hits: ReturnType<typeof recallMemories>; source: TurnPromptSummary['memoryQuerySource'] } | undefined;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const attemptStartedAt = Date.now();
         accumulated = '';
@@ -2807,16 +2817,32 @@ export class BrainstormRoom {
         const projectMemory = !isolated && !this.meta.disableProjectMemory ? loadProjectMemory(this.memoryCwd).content : '';
         const snapshot = opts.visibleMessagesSnapshot ?? this.timeline.snapshot();
         latestVisibleSeq = snapshot.lastSeq;
-        const activeCompaction = this.currentCompaction();
+        const activeCompaction = (isolated && !opts.compacting) || this.strictBlind ? undefined : this.currentCompaction();
         sentGeneration = this.compactionGeneration;
         let memoryHits: ReturnType<typeof recallMemories> | undefined;
-        if (!isolated && this.isProjectMemoryEnabled() && !this.strictBlind) {
+        let memoryReason: TurnPromptSummary['memoryReason'];
+        let memoryQuerySource: TurnPromptSummary['memoryQuerySource'];
+        if (rebuild) {
+          memoryReason = 'changed';
+          memoryQuerySource = rebuild.source;
+          memoryHits = rebuild.hits;
+        } else if (!isolated && this.isProjectMemoryEnabled() && !this.strictBlind) {
           const seq = opts.replyToSeq;
           const item = seq && snapshot.view.ordered
             ? snapshot.messages[afterSeq(snapshot.messages, snapshot.view.end, seq - 1)] : undefined;
-          const query = item && item.seq === seq && item.role === 'user' ? item.content : '';
-          try { memoryHits = recallMemories(this.memoryCwd, this.executionRootId, query); }
-          catch { this.emit({ type: 'notice', level: 'warn', text: '结构化记忆读取失败，本轮未注入，请检查记忆日志。' }); }
+          const lead = this.config.goalMemoryMode === 'lead' && scenario === 'goal-lead' &&
+            phase !== 'goal:lead-repair' && opts.goalMemoryQuery !== undefined;
+          const query = lead ? opts.goalMemoryQuery! :
+            item && item.seq === seq && item.role === 'user' ? item.content : '';
+          memoryQuerySource = lead ? 'goal' : query ? 'message' : 'none';
+          const stats = { unavailable: 0, oversized: 0 };
+          try {
+            memoryHits = recallMemories(this.memoryCwd, this.executionRootId, query, stats, this.canReadMemorySource);
+            if (!memoryHits.some(hit => !hit.pinned)) {
+              memoryReason = !query.trim() ? 'no_query' : stats.unavailable ? 'source' : stats.oversized ? 'budget' : 'no_match';
+            }
+          }
+          catch { memoryReason = 'error'; this.emit({ type: 'notice', level: 'warn', text: '结构化记忆读取失败，本轮未注入，请检查记忆日志。' }); }
         }
         const requiredSeqs = [isolated && !blind ? undefined : opts.replyToSeq, opts.parentMessageSeq, ...reviewSeqs]
           .filter((seq): seq is number => seq !== undefined && !opts.inboxRelaySource?.seqs.includes(seq));
@@ -2893,6 +2919,16 @@ export class BrainstormRoom {
             if (!automatic || !recalledSeqs.length || !(err instanceof ContextCapacityError)) throw err;
             assembled = assemble([]);
           }
+          // Rebuild both prompt formats together if a concurrent writer revoked a reference.
+          const validHits = assembled.summary.memoryHits?.filter(hit =>
+            this.memoryBindingValid({ memoryDelivery: [hit] }));
+          if (validHits && validHits.length !== assembled.summary.memoryHits?.length) {
+            memoryHits = memoryHits?.filter(hit => validHits.some(valid => valid.id === hit.id));
+            memoryReason = 'changed';
+            assembled = assemble([]);
+          } else if (memoryHits?.some(hit => !hit.pinned) && !assembled.summary.memoryHits?.some(hit => !hit.pinned)) {
+            memoryReason = 'budget';
+          }
           nextCoverage = assembled.coverage && { ...assembled.coverage, scope };
           acceptRecallRequest = assembled.recallOffered === true;
         } catch (error) {
@@ -2907,14 +2943,14 @@ export class BrainstormRoom {
           errorMessage = '压缩输入未完整送达，已保留原会话。';
           break;
         }
-        promptAttempts.push(assembled.summary);
-        for (const { id, revision } of assembled.summary.memoryHits ?? []) {
-          if (delivered.has(id) && delivered.get(id)!.revision !== revision) ambiguous = true;
-          delivered.set(id, { id, revision });
-        }
+        const attemptSummary: TurnPromptSummary = {
+          ...assembled.summary, memoryStatus: 'assembled', memoryReason, memoryQuerySource,
+        };
+        promptAttempts.push(attemptSummary);
+        let sawDone = false;
         lastStaticDecision = assembled.staticDecision;
         promptSummary = {
-          ...assembled.summary,
+          ...attemptSummary,
           ...(handoff ? { handoff: opts.handoff ? 'manual' : 'automatic' } : {}),
           attemptCount: promptAttempts.length,
           totalPromptChars: promptAttempts.reduce((sum, s) => sum + s.promptChars, 0),
@@ -2963,7 +2999,26 @@ export class BrainstormRoom {
           // Abort may arrive during asynchronous baseline capture, before
           // an adapter has installed its own cancellation listener.
           if (turnSignal.aborted) break;
+          const survivors = attemptSummary.memoryHits?.filter(hit =>
+            this.memoryBindingValid({ memoryDelivery: [hit] }));
+          if (survivors && survivors.length !== attemptSummary.memoryHits?.length) {
+            // Attachment I/O can race revocation. Each rebuild strictly shrinks the
+            // original set, without spending an invocation or adding new candidates.
+            promptAttempts.pop();
+            rebuild = {
+              hits: memoryHits?.filter(hit => survivors.some(valid => valid.id === hit.id)) ?? [],
+              source: memoryQuerySource,
+            };
+            attempt -= 1;
+            continue;
+          }
+          rebuild = undefined;
+          for (const { id, revision } of attemptSummary.memoryHits ?? []) {
+            if (delivered.has(id) && delivered.get(id)!.revision !== revision) ambiguous = true;
+            delivered.set(id, { id, revision });
+          }
           timing.beginAttempt(Date.now());
+          attemptSummary.memoryStatus = 'invoked';
           for await (const event of adapter.invoke({
             onSpawn: () => timing.spawned(Date.now()),
             agent,
@@ -3061,6 +3116,7 @@ export class BrainstormRoom {
             } else if (event.type === 'error') {
               errorMessage = event.message;
             } else if (event.type === 'done') {
+              sawDone = true;
               if (event.finalText && !accumulated.trim()) {
                 finalOverride = event.finalText;
               }
@@ -3078,6 +3134,10 @@ export class BrainstormRoom {
           if (!turnSignal.aborted) {
             errorMessage = err instanceof Error ? err.message : String(err);
           }
+        } finally {
+          attemptSummary.memoryStatus = turnSignal.aborted ? 'cancelled' : errorMessage !== undefined ? 'failed' :
+            sawDone ? 'completed' : 'unknown';
+          promptSummary.memoryStatus = attemptSummary.memoryStatus;
         }
 
         if (attemptUsage) {
@@ -5044,6 +5104,7 @@ export class BrainstormRoom {
               ...(inv.cwdOverride ? { cwdOverride: inv.cwdOverride } : {}),
               taskInstruction: inv.taskInstruction,
               goalStateBlock: inv.goalStateBlock,
+              goalMemoryQuery: inv.goalMemoryQuery,
               goalRulesOverride,
               visibleMessagesSnapshot: inv.snapshotTimeline ? this.timeline.snapshot() : undefined,
               messagePhase: inv.phase,

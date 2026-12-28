@@ -112,10 +112,34 @@ export function editEntry(action, item, message, selected) {
   error.textContent = '';
   submit.disabled = false;
   let requestId;
-  form.oninput = () => { requestId = undefined; };
+  function validateDraft() {
+    const type = fields.kind.value;
+    let invalid = false;
+    for (const field of form.querySelectorAll('[data-memory-limit]')) {
+      const length = field.value.length;
+      const limit = Number(field.dataset.memoryLimit);
+      const over = length > limit && (field !== fields.invalidationCondition || type === 'dead_end');
+      field.parentElement.querySelector('small').textContent = length + ' / ' + limit;
+      field.setAttribute('aria-invalid', String(over));
+      if (over && field === fields.reason) more.open = true;
+      invalid ||= over;
+    }
+    const source = message || item?.source;
+    const parts = [kinds[type] + (type === 'constraint' ? '' :
+      '（历史意见，' + (source ? '原文可查，' : '') + '未经实验核实）') + ' ' + JSON.stringify(fields.content.value.trim())];
+    if (type !== 'constraint' && fields.reason.value.trim()) parts.push('原因 ' + JSON.stringify(fields.reason.value.trim()));
+    if (type === 'dead_end' && fields.invalidationCondition.value.trim())
+      parts.push('重试条件 ' + JSON.stringify(fields.invalidationCondition.value.trim()));
+    error.textContent = invalid ? ('内容超限，请缩短后保存。')
+      : parts.join(' · ').length + 1 > 1500 ? ('超过 1500 字符投递预算，保存后不会自动召回。') : '';
+    submit.disabled = invalid;
+    return !invalid;
+  }
+  validateDraft();
+  form.oninput = () => { requestId = undefined; validateDraft(); };
   form.onsubmit = async event => {
     event.preventDefault();
-    if (submit.disabled || identity() !== initial) return;
+    if (submit.disabled || identity() !== initial || !validateDraft()) return;
     submit.disabled = true;
     requestId ??= crypto.randomUUID?.() ?? String(Date.now());
     try {

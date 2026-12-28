@@ -838,10 +838,29 @@ function appendMessageCard(msg, scroll = true, retained) {
       details.push('原生窗口占用未知');
     }
     if (summary.handoff) telemParts.push(summary.handoff === 'manual' ? '手动交接' : '自动交接');
-    if (summary.memoryHits?.length) {
+    const attempts = diag.promptAttempts?.length ? diag.promptAttempts : [summary];
+    const labels = {
+      completed: '调用完成', failed: '调用失败', cancelled: '已取消', unknown: '结果未知',
+      no_query: '无查询', no_match: '无匹配', source: '来源不可用',
+      budget: '预算裁剪', error: '读取异常', changed: '版本变化',
+    };
+    const rows = [];
+    attempts.forEach((attempt, index) => {
+      if (!attempt.memoryQuerySource && !attempt.memoryHits?.length && attempt.memoryStatus) return;
+      const status = attempt.memoryStatus ? labels[attempt.memoryStatus] || labels.unknown :
+        ('未记录');
+      const refs = attempt.memoryHits?.map(hit => hit.id.slice(0, 8) + ' v' + hit.revision + ' · ' + hit.match);
+      const phase = attempt.memoryQuerySource === 'goal'
+        ? (msg.meta.goalRound === 1 ? ('首次规划') : ('再规划'))
+        : '';
+      const dynamic = attempt.memoryHits?.filter(hit => !hit.pinned).length;
+      const count = dynamic ? ('动态引用 ' + dynamic + ' 条') : '';
+      rows.push([('记忆请求 #') + (index + 1), phase, count, status,
+        labels[attempt.memoryReason], refs?.join(', ')].filter(Boolean).join(' · '));
+    });
+    if (rows.length) details.push(rows.join('\n'));
+    if (summary.memoryHits?.length && summary.memoryStatus === 'completed') {
       telemParts.push('记忆 ' + summary.memoryHits.length + ' 条');
-      details.push('本轮注入记忆 ' + summary.memoryHits.map(hit =>
-        hit.id.slice(0, 8) + ' v' + hit.revision + ' · ' + hit.match).join('，'));
     }
     if (Number.isSafeInteger(summary.recalledMessages) && summary.recalledMessages > 0) {
       details.push(`本轮补读 ${summary.recalledMessages} 条历史记录`);

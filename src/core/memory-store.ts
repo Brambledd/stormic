@@ -351,34 +351,35 @@ export function changeMemory(cwd: string, root: string, input: MemoryInput, sour
 }
 
 function memoryLine(type: MemoryType, content: string, entry?: Entry) {
-  if (type === 'dead_end') {
-    const quote = (text: string, limit: number) => {
-      const flat = text.replace(/\s+/g, ' ');
-      let out = JSON.stringify(flat);
-      if (out.length > limit) {
-        let end = limit - 4;
-        while (JSON.stringify(flat.slice(0, end)).length > limit - 1) end -= 8;
-        out = JSON.stringify(flat.slice(0, end) + '…');
-      }
-      return out;
-    };
-    return '死胡同（勿重走） ' + quote(content, 650) + ' · 失败原因 ' + quote(entry?.reason || '未记录', 450) +
-      ' · 仅当此条件成立才可重试 ' + quote(entry?.invalidationCondition || '先重新确认失败前提已变化', 240);
-  }
-  return ({ decision: '决策', lesson: '经验', constraint: '约束' })[type] + ' ' + JSON.stringify(content);
+  if (type === 'constraint') return '约束 ' + JSON.stringify(content);
+  const label = type === 'dead_end' ? '死胡同' : type === 'lesson' ? '经验' : '决策';
+  const source = entry?.source ? '原文可查，' : '';
+  const fields = [label + '（历史意见，' + source + '未经实验核实） ' + JSON.stringify(content)];
+  if (entry?.reason) fields.push('原因 ' + JSON.stringify(entry.reason));
+  if (entry?.invalidationCondition) fields.push('重试条件 ' + JSON.stringify(entry.invalidationCondition));
+  return fields.join(' · ');
 }
 
-export function recallMemories(cwd: string, root: string, query: string) {
+export interface RecallStats {
+  unavailable: number;
+  oversized: number;
+}
+
+export function recallMemories(cwd: string, root: string, query: string,
+    stats?: RecallStats, canReadSource?: (sessionId: string) => boolean) {
   let remaining = 1500;
   const hits = [];
   for (const { entry, match } of readMemories(cwd).search(root, query)) {
     const { id, revision, pinned, source } = entry;
     const line = memoryLine(entry.type, entry.content, entry);
-    if (!pinned && line.length + 1 > remaining) continue;
-    if (source && !readEvidence(cwd, source)) continue;
+    if (!pinned && line.length + 1 > remaining) { if (stats) stats.oversized++; continue; }
+    if (source && ((canReadSource && !canReadSource(source.sessionId)) || !readEvidence(cwd, source))) {
+      if (stats) stats.unavailable++;
+      continue;
+    }
     if (!pinned) remaining -= line.length + 1;
     // Keep file paths and labels out of persistent turn diagnostics.
-    hits.push({ id, revision, pinned, line, match: entry.type === 'dead_end' ? '死胡同' : pinned ? '常驻' : match === '关键词匹配' ? match : '主题或文件匹配' });
+    hits.push({ id, revision, pinned, line, match: pinned ? '常驻' : match === '关键词匹配' ? match : '主题或文件匹配' });
   }
   return hits;
 }

@@ -116,6 +116,7 @@ export interface BrainstormConfig {
   contextBudgetChars: number;
   /** Enable SHA-256 static prompt deduplication on verified resumed native CLI sessions (default false). */
   nativeContextDedup?: boolean;
+  goalMemoryMode?: 'off' | 'lead';
   contextPolicy?: { dynamicBudget?: boolean; autoHandoff?: boolean; autoRecall?: boolean; reserveTokens?: number };
   /** Max agent turns dispatched within a single wave (0 = unlimited). */
   maxTurnsPerWave?: number;
@@ -248,7 +249,10 @@ export interface TurnPromptSummary {
   readonly handoff?: 'manual' | 'automatic';
   readonly autoHandoffEligible?: boolean;
   readonly recalledMessages?: number;
-  readonly memoryHits?: readonly { id: string; revision: number; match: string }[];
+  readonly memoryHits?: readonly { id: string; revision: number; match: string; pinned?: boolean }[];
+  memoryStatus?: 'assembled' | 'invoked' | 'completed' | 'failed' | 'cancelled' | 'unknown';
+  readonly memoryReason?: 'no_query' | 'no_match' | 'source' | 'budget' | 'error' | 'changed';
+  readonly memoryQuerySource?: 'goal' | 'message' | 'none';
   readonly coverageUnknown?: boolean;
   readonly scenario: string;
   readonly promptChars: number;

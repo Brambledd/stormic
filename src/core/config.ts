@@ -22,6 +22,7 @@ export const DEFAULT_CONFIG: BrainstormConfig = {
   contextBudgetChars: 24_000,
   contextPolicy: DEFAULT_CONTEXT_POLICY,
   nativeContextDedup: false,
+  goalMemoryMode: 'off',
   maxTurnsPerWave: 24,
   maxWaveTokens: 0,
   maxWaveDurationMs: 0,
@@ -133,6 +134,7 @@ export function loadConfig(cwd: string, explicitConfigPath?: string): {
       config: {
         ...DEFAULT_CONFIG,
         ...raw,
+        goalMemoryMode: raw.goalMemoryMode === 'lead' ? 'lead' : 'off',
         contextPolicy: { ...DEFAULT_CONTEXT_POLICY, ...raw.contextPolicy },
         permissionMode,
         workspaceConcurrency,

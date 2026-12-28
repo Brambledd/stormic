@@ -1,3 +1,4 @@
+import { buildGoalMemoryQuery } from './memory-query.js';
 import { evidenceSummary } from './verification-evidence.js';
 import { randomUUID } from 'node:crypto';
 import { truncateHeadTail } from './context.js';
@@ -39,6 +40,7 @@ export interface GoalTurnInvocation {
   readonly forceReadOnly: boolean;
   readonly taskInstruction: string;
   readonly goalStateBlock: string;
+  readonly goalMemoryQuery?: string;
   readonly messageMeta: Record<string, unknown>;
   readonly snapshotTimeline?: boolean;
   readonly cwdOverride?: string;
@@ -720,8 +722,15 @@ export class GoalController {
       ? `goal:lead-repair`
       : `goal:round-${this.goal.round}`;
 
+    const verification = this.goal.lastVerification;
+    const lockFailure = verification && !verification.ok && !verification.stale &&
+      verification.evidence?.checks?.some(check => !check.ok && check.name === 'lock_contention');
     const result = await this.host.runTurn({
       agent: lead,
+      ...(!isRepair ? { goalMemoryQuery: buildGoalMemoryQuery({
+        title: this.goal.title, goal: this.goal.goal, replan: this.goal.round > 1,
+        failure: lockFailure ? { category: 'lock_contention', source: 'verifier', current: true, resolved: false } : undefined,
+      }) } : {}),
       scenario: 'goal-lead',
       phase,
       forceReadOnly: true,
@@ -1026,7 +1035,7 @@ export class GoalController {
               summary: report.summary,
               executedAt: report.executedAt,
               evidence: report.evidence,
-              ...(report.stale ? { stale: true, staleReason: report.staleReason } : {}),
+              ...(report.stale || report.hadConcurrentWriters ? { stale: true, staleReason: report.staleReason } : {}),
             };
           }
           if (report.hadConcurrentWriters) {

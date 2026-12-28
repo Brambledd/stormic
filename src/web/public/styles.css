@@ -949,7 +949,7 @@ button:disabled { cursor: default; }
   color: var(--text-secondary);
 }
 .msg-head-right { margin-left: auto; justify-content: flex-end; }
-.msg-telemetry { padding: 3px 0 7px; line-height: 1.6; overflow-wrap: anywhere; }
+.msg-telemetry { white-space: pre-line; padding: 3px 0 7px; line-height: 1.6; overflow-wrap: anywhere; }
 button.msg-time { background: transparent; border: 0; padding: 4px 0; cursor: pointer; }
 button.msg-time:hover, button.msg-time[aria-expanded="true"] { color: var(--text-primary); text-decoration: underline; }
 .msg-telemetry,

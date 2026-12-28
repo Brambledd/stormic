@@ -1279,7 +1279,7 @@ export function assembleTurnPrompts(input: AssembleTurnPromptsInput): AssembledT
       includedMessages: windowed.messages.length,
       droppedMessages: Math.max(0, candidates.length - windowed.messages.length),
       truncatedMessages: windowed.messages.filter((w) => w.truncated).length,
-      ...(input.memoryHits?.length ? { memoryHits: input.memoryHits.map(({ id, revision, match }) => ({ id, revision, match })) } : {}),
+      ...(input.memoryHits?.length ? { memoryHits: input.memoryHits.map(({ id, revision, match, pinned }) => ({ id, revision, match, pinned })) } : {}),
       ...(input.recalledSeqs?.length ? { recalledMessages: input.recalledSeqs.length } : {}),
       ...(coverage?.unknown ? { coverageUnknown: true } : {}),
       contextMode: includeStructured ? 'structured-http' : hasNativeSession ? 'native-delta' : 'full-window',

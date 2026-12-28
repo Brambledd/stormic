@@ -652,13 +652,13 @@
         <div class="git-dialog-head"><h2 id="memory-heading">新增记忆</h2></div>
         <div class="git-dialog-body">
           <p id="memory-context"></p>
-          <label>正文<textarea name="content" rows="4" maxlength="1200" required placeholder="写下一条可复用的架构决策、硬约束或踩坑经验…"></textarea></label>
+          <label>正文<textarea name="content" rows="4" data-memory-limit="1200" required placeholder="写下一条可复用的架构决策、硬约束或踩坑经验…"></textarea><small></small></label>
           <label>类型<select name="kind"><option value="decision">决策</option><option value="constraint">约束</option><option value="lesson">经验</option><option value="dead_end">死胡同</option></select></label>
           <label><input name="pinned" type="checkbox"> 常驻约束（总计最多 1500 字符）</label>
-          <label hidden>失效前提（什么条件变化后可重试）<input name="invalidationCondition" maxlength="240"></label>
+          <label hidden>失效前提（什么条件变化后可重试）<input name="invalidationCondition" data-memory-limit="240"><small></small></label>
           <details id="memory-more" class="memory-more">
             <summary>补充原因、主题与相关文件（可选）</summary>
-            <label>原因<input name="reason" maxlength="500"></label>
+            <label>原因<input name="reason" data-memory-limit="500"><small></small></label>
             <label>主题（逗号分隔）<input name="topics"></label>
             <label>相关文件（每行一个）<textarea name="files" rows="2"></textarea></label>
           </details>

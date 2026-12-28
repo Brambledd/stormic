@@ -97,7 +97,7 @@ it('recalls scoped failures by reason or invalidation and retires the updated re
   expect(changeMemory(cwd,'primary',input)).toBe(true);
   expect(changeMemory(cwd,'primary',input)).toBe(false);
   expect(recallMemories(cwd,'other','overflow')).toEqual([]);
-  expect(recallMemories(cwd,'primary','sharding')[0]?.line).toMatch(/勿重走.*overflow.*sharding/);
+  expect(recallMemories(cwd,'primary','sharding')[0]?.line).toMatch(/历史意见.*未经实验核实.*overflow.*sharding/);
   const entry = readMemories(cwd).list('primary')[0]!;
   const edit = { action:'edit', id:entry.id, revision:1, requestId:'memory-02' } as const;
   expect(() => changeMemory(cwd,'primary',{...edit,invalidationCondition:'password=bad'})).toThrow(/凭据/);
