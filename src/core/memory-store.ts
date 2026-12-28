@@ -8,6 +8,8 @@ import {
   type AppliesWhen,
   type DecisionResolution,
   assignDecisionKey,
+  codeTokens,
+  decisionCodes,
   conditionDimension,
   conditionValue,
   conditionsOverlap,
@@ -230,6 +232,7 @@ export class MemoryState {
   private readonly labels = new Map<string, string[]>();
   private readonly supersededIndex = new Map<string, Set<string>>();
   private readonly supersededLabels = new Map<string, string[]>();
+  private readonly codes = new Map<string, Set<string>>();
   validBytes = 0;
   private readonly activeDecisions = new Map<string, Set<Entry>>();
 
@@ -269,7 +272,20 @@ export class MemoryState {
         this.keys(old).forEach(t => this.supersededIndex.get(t)?.delete(old.id));
         this.supersededLabels.delete(old.id);
       }
+      if (old) {
+        for (const code of decisionCodes(old)) {
+          const ids = this.codes.get(code);
+          ids?.delete(old.id);
+          if (!ids?.size) this.codes.delete(code);
+        }
+      }
       this.entries.set(next.id, next);
+      if (next.status === 'active' || next.status === 'superseded') {
+        for (const code of decisionCodes(next)) {
+          if (!this.codes.has(code)) this.codes.set(code, new Set());
+          this.codes.get(code)!.add(next.id);
+        }
+      }
       if (next.status === 'active') {
         if (next.type === 'decision' && next.decisionKey) {
           const group = this.activeDecisions.get(next.decisionKey) ?? new Set<Entry>();
@@ -301,8 +317,46 @@ export class MemoryState {
     return [...this.entries.values()].filter(e => e.root === root).reverse();
   }
 
+  // Resolve active and superseded IDs together before either list is truncated.
+  // An empty map means the explicit code failed closed. Null permits ordinary search.
+  resolveCodes(root: string, query: string, visible: (entry: Entry) => boolean,
+      stats?: Pick<RecallStats, 'conditionSkipped'>) {
+    const text = key(query.slice(0, 2000)).replace(/(?:env(?:ironment)?|环境)\s*[:=]\s*[a-z0-9_-]+/g, ' ');
+    const resolved = new Map<string, Hit>();
+    let explicit = false;
+    for (const token of new Set(codeTokens(text))) {
+      const endpoints = new Map<string, Hit>();
+      for (const id of this.codes.get(token) ?? []) {
+        const entry = this.entries.get(id)!;
+        if (entry.root !== root) continue;
+        explicit = true;
+        const chain = resolveDecisionChain(this.entries, root, id, visible);
+        if (chain.status !== 'resolved' || this.hasConflict(chain.current)) continue;
+        if (!appliesTo(chain.current.appliesWhen, query)) {
+          if (stats) stats.conditionSkipped = true;
+          continue;
+        }
+        const current = chain.current;
+        endpoints.set(current.id, { entry: current, match: '编号匹配', aliasId: id === current.id ? undefined : id });
+      }
+      if (endpoints.size === 1) {
+        for (const [id, hit] of endpoints) resolved.set(id, hit);
+      }
+    }
+    return explicit ? resolved : null;
+  }
+
+  private nearCode(entry: Entry, normalized: string) {
+    for (const code of decisionCodes(entry)) {
+      if (normalized.includes(code) || (/\d/.test(code) &&
+          codeTokens(normalized).some(t => /\d/.test(t) && code.startsWith(t)))) return true;
+    }
+    return false;
+  }
+
   search(root: string, query: string, limit = 5,
-      visible: (entry: Entry) => boolean = () => true, stats?: RecallStats): Hit[] {
+      visible: (entry: Entry) => boolean = () => true, stats?: RecallStats,
+      codes = this.resolveCodes(root, query, visible, stats)): Hit[] {
     const matches = new Map<string, number>();
     const words = terms(query.slice(0, 2000));
     const normalized = key(query.slice(0, 2000));
@@ -318,6 +372,7 @@ export class MemoryState {
     const ranked: (Hit & { score: number })[] = [];
     for (const [id, count] of matches) {
       const entry = this.entries.get(id)!;
+      if (entry.type === 'decision' && (codes || this.nearCode(entry, normalized))) continue;
       const exact = this.labels.get(id)?.find(t => normalized.includes(t));
       if (!exact && count < threshold) continue;
       if (!visible(entry) || this.hasConflict(entry)) continue;
@@ -334,8 +389,8 @@ export class MemoryState {
       if (ranked.length > limit) ranked.pop();
     }
     const pins = [...this.pinned].map(id => this.entries.get(id)!).filter(e => e.root === root && visible(e));
-    return [...pins.map(entry => ({ entry, match: '常驻' })),
-      ...ranked];
+    const direct = codes ? [...codes.values()].filter(hit => !hit.aliasId) : [];
+    return [...pins.map(entry => ({ entry, match: '常驻' })), ...[...direct, ...ranked].slice(0, limit)];
   }
 
   /**
@@ -349,7 +404,13 @@ export class MemoryState {
     limit = 5,
     canAccess?: (entry: Entry) => boolean,
     stats?: { unavailable: number; conditionSkipped?: boolean },
+    codes = this.resolveCodes(root, query, entry => {
+      if (!canAccess || canAccess(entry)) return true;
+      if (stats) stats.unavailable++;
+      return false;
+    }, stats),
   ): Hit[] {
+    if (codes) return [...codes.values()].filter(hit => hit.aliasId).slice(0, limit);
     const words = terms(query.slice(0, 2000));
     if (words.size === 0) return [];
     const normalized = key(query.slice(0, 2000));
@@ -366,6 +427,7 @@ export class MemoryState {
     const resolved: (Hit & { score: number })[] = [];
     const seenCurrent = new Set<string>();
     for (const [id, count] of matches) {
+      if (this.nearCode(this.entries.get(id)!, normalized)) continue;
       const exact = this.supersededLabels.get(id)?.find(t => normalized.includes(t));
       // An explicit condition can add multiple terms to a one-token old decision.
       if (!exact && count < threshold && !words.has(key(this.entries.get(id)!.content))) continue;
@@ -597,7 +659,10 @@ function memoryLine(type: MemoryType, content: string, entry?: Entry) {
   if (type === 'constraint') return '约束 ' + JSON.stringify(content);
   const label = type === 'dead_end' ? '死胡同' : type === 'lesson' ? '经验' : '决策';
   const source = entry?.source ? '原文可查，' : '';
-  const fields = [label + '（历史意见，' + source + '未经实验核实） ' + JSON.stringify(content)];
+  const status = type === 'decision' && entry?.status === 'active'
+    ? '当前有效，' + source + '实验效果待验证'
+    : '历史意见，' + source + '未经实验核实';
+  const fields = [label + '（' + status + '） ' + JSON.stringify(content)];
   if (entry?.reason) fields.push('原因 ' + JSON.stringify(entry.reason));
   if (entry?.type === 'decision' && entry.appliesWhen) {
     fields.push('适用条件 ' + JSON.stringify(`${entry.appliesWhen.dimension}=${entry.appliesWhen.value}`));
@@ -626,25 +691,22 @@ export function recallMemories(cwd: string, root: string, query: string,
     if (stats) stats.unavailable++;
     return false;
   };
-  for (const { entry, match } of state.search(root, query, 5, visible, stats)) {
+  const codes = state.resolveCodes(root, query, visible, stats);
+  const direct = state.search(root, query, 5, visible, stats, codes);
+  const candidates = codes
+    ? [...direct.filter(h => h.entry.pinned), ...[...codes.values()].slice(0, 5),
+        ...direct.filter(h => !h.entry.pinned && !codes.has(h.entry.id))]
+    : [...direct, ...state.resolveSupersededDecisions(root, query, 5, canAccess, stats, codes)];
+  for (const { entry, match, aliasId } of candidates) {
     const { id, revision, pinned } = entry;
+    if (seenIds.has(id)) continue;
     const line = memoryLine(entry.type, entry.content, entry);
     if (!pinned && line.length + 1 > remaining) { if (stats) stats.oversized++; continue; }
     if (!pinned) remaining -= line.length + 1;
     seenIds.add(id);
     // Keep file paths and labels out of persistent turn diagnostics.
-    hits.push({ id, revision, pinned, line, conditional: !!entry.appliesWhen, match: pinned ? '常驻' : match === '关键词匹配' ? match : '主题或文件匹配' });
-  }
-
-  if (query.trim()) {
-    for (const { entry, match, aliasId } of state.resolveSupersededDecisions(root, query, 5, canAccess, stats)) {
-      if (seenIds.has(entry.id)) continue;
-      const line = memoryLine(entry.type, entry.content, entry);
-      if (line.length + 1 > remaining) { if (stats) stats.oversized++; continue; }
-      remaining -= line.length + 1;
-      seenIds.add(entry.id);
-      hits.push({ id: entry.id, revision: entry.revision, pinned: entry.pinned, line, match, aliasId, conditional: !!entry.appliesWhen });
-    }
+    hits.push({ id, revision, pinned, line, aliasId, conditional: !!entry.appliesWhen,
+      match: pinned ? '常驻' : match === '关键词匹配' || match === '编号匹配' ? match : '主题或文件匹配' });
   }
   return hits;
 }

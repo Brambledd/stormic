@@ -44,6 +44,27 @@ function fold(value: string) {
   return value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+// Preserve code boundaries. A path, a filename or a longer code is not an alias.
+export function codeTokens(text: string): string[] {
+  return (text.normalize('NFKC').match(/[a-zA-Z0-9_./\\-]+/g) ?? [])
+    .map(t => t.replace(/\.+$/, '')).filter(t => /^[a-z][a-z0-9_-]{1,63}$/i.test(t));
+}
+
+export function decisionCodes(entry: Entry): Set<string> {
+  const codes = new Set<string>();
+  if (entry.type !== 'decision') return codes;
+  for (const token of codeTokens([entry.content, ...entry.topics].join(' '))) {
+    // Plain words do not get the single-token exception.
+    if (/\d/.test(token) || /^[A-Z][A-Z_-]{3,}$/.test(token)) codes.add(fold(token));
+  }
+  for (const label of [...(entry.aliases ?? []), entry.decisionKey ?? '']) {
+    const code = fold(label);
+    if (/^[a-z][a-z0-9_-]{1,63}$/.test(code) && !code.startsWith('dec_') &&
+        (/\d/.test(code) || /^[A-Z][A-Z_-]{3,}$/.test(label.normalize('NFKC')))) codes.add(code);
+  }
+  return codes;
+}
+
 export function conditionDimension(raw: string) {
   const d = fold(raw);
   return ['env', 'environment', '环境'].includes(d) ? 'env' : d;
