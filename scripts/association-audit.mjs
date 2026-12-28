@@ -7,10 +7,10 @@ import { pathToFileURL } from 'node:url';
 import * as store from '../src/core/memory-store.ts';
 import { runHoldout } from '../tests/association-holdout.mjs';
 
-function report(label, implementation, shadow) {
+function report(label, implementation, shadow, followup) {
   const result = runHoldout(implementation, shadow ?
     (cwd, root, query, canRead) => implementation.readMemories(cwd).associations(root, query, canRead)
-    : () => []);
+    : () => [], followup);
   const { failed, groups, ...totals } = result;
   console.log(JSON.stringify({ label, ...totals, ...(process.argv.includes('--details') ? { failed, groups } : {}) }));
   if (shadow && (result.direct.correct < 38 || result.positive.shadowTop2 < 68 ||
@@ -33,3 +33,6 @@ if (process.argv.includes('--baseline')) {
 }
 report('PR1', store, false);
 report('PR1+PR2', store, true);
+if (process.argv.includes('--followup')) {
+  report('PR1+PR2 (fresh P/N, shared D/L)', store, true, await import('../tests/association-followup.mjs'));
+}

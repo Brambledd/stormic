@@ -503,7 +503,7 @@ function emptyReport() {
 // N rejects any association, even if a direct search would have found the same item.
 // L demands silence on disallowed items and requires the authorized direct controls.
 // A silent lookup (A1.5) receives no positive credit for associations.
-export function runHoldout(store, lookup) {
+export function runHoldout(store, lookup, followup) {
   assert.equal(typeof lookup, 'function');
   const report = emptyReport();
   const { failed, positive: p } = report;
@@ -551,7 +551,7 @@ export function runHoldout(store, lookup) {
         else failed.direct.push(id);
       }
     }
-    for (const [index, [prior, distractor, ...questions]] of Object.values(positive).entries()) {
+    for (const [index, [prior, distractor, ...questions]] of Object.values(followup?.positive ?? positive).entries()) {
       const counts = group('P', index);
       const f = fresh('positive-' + index);
       const target = f.lesson(prior);
@@ -574,7 +574,7 @@ export function runHoldout(store, lookup) {
         if (related && !exact) p.shadowOnly++;
       }
     }
-    for (const [index, [history, ...questions]] of Object.values(negative).entries()) {
+    for (const [index, [history, ...questions]] of Object.values(followup?.negative ?? negative).entries()) {
       const counts = group('N', index);
       const f = fresh('negative-' + index);
       for (const prior of [history].flat()) f.lesson(prior);
