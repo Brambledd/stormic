@@ -57,7 +57,7 @@ export function decisionCodes(entry: Entry): Set<string> {
   for (const token of codeTokens(text)) {
     // Short project codes (F6) and multi-digit IDs (JOB-314) are common.
     // Incidental versions and encodings need explicit registration as aliases.
-    if (/^(?:[A-Z]{1,2}[-_]?\d[A-Z]?|[A-Za-z]{1,2}[-_]?\d{2,}[\w-]*|[A-Z][A-Z_-]+\d{2,}[\w-]*)$/.test(token)) {
+    if (/^(?:[A-Z]{1,2}[-_]?\d[A-Z\d_-]*|[a-z]{1,2}[-_]?\d{2,}[\w-]*|[A-Z][A-Z_-]+\d{2,}[\w-]*)$/.test(token)) {
       codes.add(fold(token));
     }
     // Treat a bare name or a name in decision position as a codename. Do not

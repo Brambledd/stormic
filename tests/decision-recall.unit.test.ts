@@ -86,6 +86,13 @@ it.each(['发票打印需要base64编码吗','发票打印 src/file64.ts'])('ret
   expect(recallMemories(cwd,'primary',query)[0]?.line).toContain('用黑白');
 });
 
+it('resolves alternating letter and digit codes without accepting a prefix',()=>{
+  const cwd=temp();
+  changeMemory(cwd,'primary',{action:'create',requestId:'mixed-id',content:'A2B7 使用绿线'});
+  expect(recallMemories(cwd,'primary','A2B7 现在怎么接')[0]?.line).toContain('绿线');
+  expect(recallMemories(cwd,'primary','A2B 现在怎么接')).toEqual([]);
+});
+
 it('does not use shared environment terms to bypass a denied old code', () => {
   const cwd = temp(), store = new SessionStore(cwd);
   const m = { id:'m',seq:1,role:'user' as const,senderId:'u',senderName:'U',timestamp:1,content:'原编号 R731'};
