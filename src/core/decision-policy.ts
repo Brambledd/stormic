@@ -46,7 +46,7 @@ function fold(value: string) {
 
 // Preserve code boundaries. A path, a filename or a longer code is not an alias.
 export function codeTokens(text: string): string[] {
-  return (text.normalize('NFKC').match(/[a-zA-Z0-9_./\\-]+/g) ?? [])
+  return (text.normalize('NFKC').replace(/[\p{Pd}−]/gu, '-').match(/[a-zA-Z0-9_./\\-]+/g) ?? [])
     .map(t => t.replace(/\.+$/, '')).filter(t => /^[a-z][a-z0-9_-]{1,63}$/i.test(t));
 }
 
@@ -55,7 +55,11 @@ export function decisionCodes(entry: Entry): Set<string> {
   if (entry.type !== 'decision') return codes;
   const text = [entry.content, ...entry.topics].join(' ').normalize('NFKC');
   for (const token of codeTokens(text)) {
-    if (/\d/.test(token)) codes.add(fold(token));
+    // Short project codes (F6) and multi-digit IDs (JOB-314) are common.
+    // Incidental versions and encodings need explicit registration as aliases.
+    if (/^(?:[A-Z]{1,2}[-_]?\d[A-Z]?|[A-Za-z]{1,2}[-_]?\d{2,}[\w-]*|[A-Z][A-Z_-]+\d{2,}[\w-]*)$/.test(token)) {
+      codes.add(fold(token));
+    }
     // Treat a bare name or a name in decision position as a codename. Do not
     // turn every acronym in the body (e.g. a format or environment) into a key.
     if (/^[A-Z][A-Za-z_-]{3,}$/.test(token) &&

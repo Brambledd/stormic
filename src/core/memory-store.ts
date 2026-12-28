@@ -216,7 +216,7 @@ function appliesTo(condition: AppliesWhen | undefined, query: string): boolean {
   const assignment = new RegExp('(?:^|[^a-z0-9_])' + name + '\\s*[:=]\\s*([^\\s,;。!?、]+)', 'gu');
   for (const match of text.matchAll(assignment)) values.add(normalize(match[1]!));
   if (environment) {
-    if (/(?:非|不是|排除|除了?|不要用|不在|不要|不适用于)\s*(?:生产|测试)环境|(?:生产|测试)环境(?:以外|除外)/u.test(text)) return false;
+    if (/(?:非|不是|排除|除了?|不要|不在|别|禁止|不适用|不使用|勿|\bnot\b|\bexcept\b|\bexclude\b)\s*(?:在|用于?|使用|采用)?\s*(?:(?:生产|测试)环境|(?:环境|env(?:ironment)?)\s*[:=]|(?:prod(?:uction)?|test(?:ing)?) environment)|(?:生产|测试)环境(?:以外|除外)/u.test(text)) return false;
     for (const match of text.matchAll(/(生产|测试|未知|预发|开发|灰度)环境|\b(production|prod|test|testing|staging|dev) environment\b/gu)) {
       values.add(normalize(match[1] ?? match[2]!));
     }
@@ -350,17 +350,20 @@ export class MemoryState {
   // An empty map means the explicit code failed closed. Null permits ordinary search.
   resolveCodes(root: string, query: string, visible: (entry: Entry) => boolean,
       stats?: Pick<RecallStats, 'conditionSkipped'>) {
-    const bounded = query.slice(0, 2001).normalize('NFKC');
+    const bounded = query.slice(0, 2001).normalize('NFKC').replace(/[\p{Pd}−]/gu, '-');
     const truncated = /[a-z0-9_./\\-]/i.test(bounded[2000] ?? '');
     const text = key(bounded.slice(0, 2000)).replace(/(?:env(?:ironment)?|环境)\s*[:=]\s*[a-z0-9_-]+/g, ' ');
     const complete = truncated ? text.replace(/[a-z0-9_./\\-]+$/, '') : text;
     const resolved = new Map<string, Hit>();
     // An unknown or embedded ID must not fall through to the same topic on a
     // replacement whose body no longer contains the original code.
-    const numbered = /[a-z][a-z_-]*\d{2,}/.test(text);
-    let explicit = numbered;
+    const numbered = /(?:^|[^a-z0-9_])[a-z]{1,3}[-_]?\d{2,}/.test(text);
+    // Path and filename tokenization also emits stems. Do not let those
+    // partial names bypass the whole-token check below.
+    let explicit = numbered || (text.match(/[a-z0-9_-]+/g) ?? []).some(fragment =>
+      [...(this.codes.get(fragment) ?? [])].some(id => this.entries.get(id)?.root === root));
     for (const token of new Set(codeTokens(complete))) {
-      if (numbered && !/\d/.test(token)) continue;
+      if (numbered && !/\d{2,}/.test(token)) continue;
       const endpoints = new Map<string, Hit>();
       for (const id of this.codes.get(token) ?? []) {
         const entry = this.entries.get(id)!;
