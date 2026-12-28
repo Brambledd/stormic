@@ -4,6 +4,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Message } from './types.js';
+import {
+  type AppliesWhen,
+  type DecisionResolution,
+  assignDecisionKey,
+  conditionDimension,
+  conditionValue,
+  conditionsOverlap,
+  findDecisionConflicts,
+  isDuplicateDecisionCandidate,
+  isSpecificCondition,
+  normalizeAppliesWhen,
+  resolveDecisionChain,
+  sameCondition,
+} from './decision-policy.js';
 
 export type MemoryType = 'decision' | 'lesson' | 'constraint' | 'dead_end';
 export interface DeadEndRef {
@@ -33,6 +47,9 @@ export interface Entry extends DeadEndFields {
   reason: string;
   topics: string[];
   files: string[];
+  decisionKey?: string;
+  appliesWhen?: AppliesWhen;
+  aliases?: string[];
   source?: Evidence;
   status: 'active' | 'candidate' | 'rejected' | 'retired' | 'superseded';
   pinned: boolean;
@@ -41,10 +58,17 @@ export interface Entry extends DeadEndFields {
   updatedAt: number;
 }
 export interface MemoryInput extends DeadEndFields {
-  action: 'create' | 'propose' | 'confirm' | 'reject' | 'edit' | 'retire' | 'replace';
+  action: 'create' | 'propose' | 'confirm' | 'reject' | 'edit' | 'retire' | 'replace' | 'resolveDecision';
   requestId: string;
   id?: string;
   revision?: number;
+  targetId?: string;
+  targetRevision?: number;
+  resolution?: DecisionResolution;
+  targetAppliesWhen?: AppliesWhen;
+  decisionKey?: string;
+  appliesWhen?: AppliesWhen;
+  aliases?: string[];
   content?: string;
   reason?: string;
   topics?: string[];
@@ -172,7 +196,31 @@ export function terms(text: string) {
   return values;
 }
 
-export interface Hit { entry: Entry; match: string }
+// Resolve explicit dimension=value pairs and common environment descriptions.
+// Never infer the environment from an arbitrary occurrence of "test" in a filename.
+function appliesTo(condition: AppliesWhen | undefined, query: string): boolean {
+  if (!condition) return true;
+  const dimension = conditionDimension(condition.dimension);
+  const environment = dimension === 'env';
+  const normalize = (value: string) => conditionValue(dimension, value);
+  const expected = normalize(condition.value);
+  if (expected === '*') return true;
+  if (!isSpecificCondition(condition) || !dimension) return false;
+  const text = key(query.slice(0, 2000));
+  const values = new Set<string>();
+  const name = environment ? '(?:env(?:ironment)?|环境)' : dimension.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const assignment = new RegExp('(?:^|[^a-z0-9_])' + name + '\\s*[:=]\\s*([^\\s,;。!?、]+)', 'gu');
+  for (const match of text.matchAll(assignment)) values.add(normalize(match[1]!));
+  if (environment) {
+    if (/(?:非|不是|排除|除了?|不要用|不在|不要|不适用于)\s*(?:生产|测试)环境|(?:生产|测试)环境(?:以外|除外)/u.test(text)) return false;
+    for (const match of text.matchAll(/(生产|测试|未知|预发|开发|灰度)环境|\b(production|prod|test|testing|staging|dev) environment\b/gu)) {
+      values.add(normalize(match[1] ?? match[2]!));
+    }
+  }
+  return values.size === 1 && values.has(expected);
+}
+
+export interface Hit { entry: Entry; match: string; aliasId?: string }
 export class MemoryState {
   readonly entries = new Map<string, Entry>();
   readonly requests = new Map<string, string>();
@@ -180,7 +228,21 @@ export class MemoryState {
   private readonly index = new Map<string, Set<string>>();
   private readonly pinned = new Set<string>();
   private readonly labels = new Map<string, string[]>();
+  private readonly supersededIndex = new Map<string, Set<string>>();
+  private readonly supersededLabels = new Map<string, string[]>();
   validBytes = 0;
+  private readonly activeDecisions = new Map<string, Set<Entry>>();
+
+  // Check the whole topic, including siblings outside the search results.
+  hasConflict(entry: Entry): boolean {
+    if (entry.status !== 'active' || entry.type !== 'decision' || !entry.decisionKey) return false;
+    const group = this.activeDecisions.get(entry.decisionKey);
+    if (!group || group.size < 2) return false;
+    for (const other of group) {
+      if (other.root === entry.root && other.id !== entry.id && conditionsOverlap(entry.appliesWhen, other.appliesWhen)) return true;
+    }
+    return false;
+  }
 
   apply(event: Event) {
     if (!event.signature || !event.request || this.requests.has(event.request) ||
@@ -197,18 +259,34 @@ export class MemoryState {
           (next.pinned && (next.type !== 'constraint' || next.status !== 'active')) ||
           !next.root || !next.id) throw new MemoryError('记忆日志版本异常，已停止使用');
       if (old?.status === 'active') {
+        if (old.decisionKey) this.activeDecisions.get(old.decisionKey)?.delete(old);
         this.generations.set(old.root, event.signature);
         this.keys(old).forEach(t => this.index.get(t)?.delete(old.id));
         this.pinned.delete(old.id);
         this.labels.delete(old.id);
       }
+      if (old?.type === 'decision' && old.status === 'superseded') {
+        this.keys(old).forEach(t => this.supersededIndex.get(t)?.delete(old.id));
+        this.supersededLabels.delete(old.id);
+      }
       this.entries.set(next.id, next);
       if (next.status === 'active') {
+        if (next.type === 'decision' && next.decisionKey) {
+          const group = this.activeDecisions.get(next.decisionKey) ?? new Set<Entry>();
+          group.add(next);
+          this.activeDecisions.set(next.decisionKey, group);
+        }
         if (next.pinned) this.pinned.add(next.id);
-        this.labels.set(next.id, [...next.files, ...next.topics].map(key));
+        this.labels.set(next.id, [...next.files, ...next.topics, ...(next.aliases ?? [])].map(key));
         for (const t of this.keys(next)) {
           if (!this.index.has(t)) this.index.set(t, new Set());
           this.index.get(t)!.add(next.id);
+        }
+      } else if (next.type === 'decision' && next.status === 'superseded') {
+        this.supersededLabels.set(next.id, [...next.files, ...next.topics, ...(next.aliases ?? [])].map(key));
+        for (const t of this.keys(next)) {
+          if (!this.supersededIndex.has(t)) this.supersededIndex.set(t, new Set());
+          this.supersededIndex.get(t)!.add(next.id);
         }
       }
     }
@@ -216,14 +294,15 @@ export class MemoryState {
   }
 
   private keys(e: Entry) {
-    return terms([e.content, e.reason, e.invalidationCondition, ...e.topics, ...e.files].join(' '));
+    return terms([e.content, e.reason, e.invalidationCondition, ...e.topics, ...e.files, ...(e.aliases ?? [])].join(' '));
   }
 
   list(root: string) {
     return [...this.entries.values()].filter(e => e.root === root).reverse();
   }
 
-  search(root: string, query: string, limit = 5): Hit[] {
+  search(root: string, query: string, limit = 5,
+      visible: (entry: Entry) => boolean = () => true, stats?: RecallStats): Hit[] {
     const matches = new Map<string, number>();
     const words = terms(query.slice(0, 2000));
     const normalized = key(query.slice(0, 2000));
@@ -241,6 +320,11 @@ export class MemoryState {
       const entry = this.entries.get(id)!;
       const exact = this.labels.get(id)?.find(t => normalized.includes(t));
       if (!exact && count < threshold) continue;
+      if (!visible(entry) || this.hasConflict(entry)) continue;
+      if (!appliesTo(entry.appliesWhen, query)) {
+        if (stats) stats.conditionSkipped = true;
+        continue;
+      }
       const score = count + (exact ? 1000 : 0);
       let i = 0;
       while (i < ranked.length && (ranked[i]!.score > score ||
@@ -249,9 +333,65 @@ export class MemoryState {
       ranked.splice(i, 0, { entry, score, match: exact || '关键词匹配' });
       if (ranked.length > limit) ranked.pop();
     }
-    const pins = [...this.pinned].map(id => this.entries.get(id)!).filter(e => e.root === root);
+    const pins = [...this.pinned].map(id => this.entries.get(id)!).filter(e => e.root === root && visible(e));
     return [...pins.map(entry => ({ entry, match: '常驻' })),
       ...ranked];
+  }
+
+  /**
+   * Match superseded decisions (e.g. old aliases or retired phrasing) and resolve each
+   * through its replacement chain to the current active decision, failing closed on
+   * broken, cyclic, cross-root, retired, or unauthorized hops.
+   */
+  resolveSupersededDecisions(
+    root: string,
+    query: string,
+    limit = 5,
+    canAccess?: (entry: Entry) => boolean,
+    stats?: { unavailable: number; conditionSkipped?: boolean },
+  ): Hit[] {
+    const words = terms(query.slice(0, 2000));
+    if (words.size === 0) return [];
+    const normalized = key(query.slice(0, 2000));
+    const threshold = words.size > 2 ? 2 : 1;
+    const matches = new Map<string, number>();
+    for (const word of words) {
+      const ids = this.supersededIndex.get(word);
+      if (!ids) continue;
+      for (const id of ids) {
+        const e = this.entries.get(id)!;
+        if (e.root === root) matches.set(id, (matches.get(id) ?? 0) + 1);
+      }
+    }
+    const resolved: (Hit & { score: number })[] = [];
+    const seenCurrent = new Set<string>();
+    for (const [id, count] of matches) {
+      const exact = this.supersededLabels.get(id)?.find(t => normalized.includes(t));
+      // An explicit condition can add multiple terms to a one-token old decision.
+      if (!exact && count < threshold && !words.has(key(this.entries.get(id)!.content))) continue;
+      const chain = resolveDecisionChain(this.entries, root, id, canAccess);
+      if (chain.status === 'unauthorized') {
+        if (stats) stats.unavailable++;
+        continue;
+      }
+      if (chain.status !== 'resolved') continue;
+      const current = chain.current;
+      if (this.hasConflict(current)) continue;
+      if (!appliesTo(current.appliesWhen, query)) {
+        if (stats) stats.conditionSkipped = true;
+        continue;
+      }
+      if (seenCurrent.has(current.id)) continue;
+      seenCurrent.add(current.id);
+      const score = count + (exact ? 1000 : 0);
+      let i = 0;
+      while (i < resolved.length && (resolved[i]!.score > score ||
+        (resolved[i]!.score === score && resolved[i]!.entry.updatedAt >= current.updatedAt))) i++;
+      if (i >= limit) continue;
+      resolved.splice(i, 0, { entry: current, score, match: '主题或文件匹配', aliasId: id });
+      if (resolved.length > limit) resolved.pop();
+    }
+    return resolved.map(({ entry, match, aliasId }) => ({ entry, match, aliasId }));
   }
 }
 
@@ -290,14 +430,83 @@ export function changeMemory(cwd: string, root: string, input: MemoryInput, sour
     if (retry) throw new MemoryError('同一请求不能变更内容');
     const old = input.id ? state.entries.get(input.id) : undefined;
     const create = action === 'create' || action === 'propose';
-    if (!create && (!old || old.root !== root || old.revision !== input.revision ||
+    if (!create && action !== 'resolveDecision' && (!old || old.root !== root || old.revision !== input.revision ||
       !(old.status === 'candidate' ? ['confirm','reject'] : old.status === 'active' ? ['edit','replace','retire'] : []).includes(action))) {
       throw new MemoryError('记忆状态已变化，请刷新后重试');
     }
     if (create && input.id) throw new MemoryError('新记忆不能指定编号');
     const updatedAt = Date.now();
     const entries: Entry[] = [];
-    if (action === 'reject' || action === 'retire') {
+    if (action === 'resolveDecision') {
+      if (!old || old.root !== root || old.type !== 'decision' || old.status !== 'candidate' || old.revision !== input.revision) {
+        throw new MemoryError('候选决定状态已变化，请刷新后重试');
+      }
+      const target = input.targetId ? state.entries.get(input.targetId) : undefined;
+      if (!target || target.root !== root || target.type !== 'decision' || target.status !== 'active' || target.revision !== input.targetRevision) {
+        throw new MemoryError('目标决定状态已变化，请刷新后重试');
+      }
+      if (input.resolution !== 'supersede' && input.resolution !== 'coexist') {
+        throw new MemoryError('决策冲突处理方式无效');
+      }
+      let decisionKey: string;
+      let nextAppliesWhen: AppliesWhen | undefined;
+      let narrowedTargetWhen: AppliesWhen | undefined;
+      try {
+        decisionKey = assignDecisionKey(input.decisionKey ?? old.decisionKey, target.decisionKey);
+        nextAppliesWhen = normalizeAppliesWhen(input.appliesWhen !== undefined ? input.appliesWhen : (input.resolution === 'supersede' ? (old.appliesWhen ?? target.appliesWhen) : old.appliesWhen));
+        narrowedTargetWhen = input.resolution === 'coexist'
+          ? normalizeAppliesWhen(input.targetAppliesWhen !== undefined ? input.targetAppliesWhen : target.appliesWhen)
+          : undefined;
+      } catch (err) {
+        throw new MemoryError(err instanceof Error ? err.message : '决策条件无效');
+      }
+      const content = clean(input.content ?? old.content, 1200);
+      if (!content) throw new MemoryError('记忆类型或正文无效');
+      const reason = clean(input.reason ?? old.reason ?? '', 500);
+      const aliases = tags(input.aliases ?? old.aliases ?? []);
+      let candidateSource = source ?? old.source;
+      if (candidateSource) {
+        candidateSource = { ...candidateSource };
+        if (!readEvidence(cwd, candidateSource, true)) {
+          throw new MemoryError('来源已失效，请核对原文后重新创建');
+        }
+      }
+      const exclude = new Set([target.id, old.id]);
+      if (input.resolution === 'supersede') {
+        if (findDecisionConflicts(state.entries.values(), root, decisionKey, nextAppliesWhen, exclude).length > 0) {
+          throw new MemoryError('存在多项活跃冲突，请逐项处理');
+        }
+        entries.push({
+          ...target, revision: target.revision + 1, pinned: false, status: 'superseded',
+          replacedBy: old.id, decisionKey, updatedAt,
+        });
+        entries.push({
+          ...old, revision: old.revision + 1, status: 'active', replaces: target.id,
+          decisionKey, ...(nextAppliesWhen ? { appliesWhen: nextAppliesWhen } : {}),
+          ...(aliases.length ? { aliases } : {}),
+          content, reason, ...(candidateSource ? { source: { ...candidateSource } } : {}), updatedAt,
+        });
+      } else {
+        if (!isSpecificCondition(nextAppliesWhen) || !isSpecificCondition(narrowedTargetWhen)) {
+          throw new MemoryError('按条件共存时，双方必须填写明确的适用条件');
+        }
+        if (conditionsOverlap(nextAppliesWhen, narrowedTargetWhen)) {
+          throw new MemoryError('共存条件必须互斥，不能重叠');
+        }
+        if (findDecisionConflicts(state.entries.values(), root, decisionKey, nextAppliesWhen, exclude).length > 0 ||
+            findDecisionConflicts(state.entries.values(), root, decisionKey, narrowedTargetWhen, exclude).length > 0) {
+          throw new MemoryError('存在多项活跃冲突，请逐项处理');
+        }
+        entries.push({
+          ...target, revision: target.revision + 1, decisionKey, appliesWhen: narrowedTargetWhen, updatedAt,
+        });
+        entries.push({
+          ...old, revision: old.revision + 1, status: 'active', decisionKey, appliesWhen: nextAppliesWhen,
+          ...(aliases.length ? { aliases } : {}),
+          content, reason, ...(candidateSource ? { source: { ...candidateSource } } : {}), updatedAt,
+        });
+      }
+    } else if (action === 'reject' || action === 'retire') {
       entries.push({ ...old!, status: action === 'reject' ? 'rejected' : 'retired', pinned: false,
         revision: old!.revision + 1, updatedAt });
     } else {
@@ -308,11 +517,39 @@ export function changeMemory(cwd: string, root: string, input: MemoryInput, sour
       if (!content || !['constraint','decision','lesson','dead_end'].includes(type)) throw new MemoryError('记忆类型或正文无效');
       const status = action === 'propose' ? 'candidate' : 'active';
       const pinned = status === 'active' && type === 'constraint' && (input.pinned ?? base?.pinned) === true;
+      let decisionKey: string | undefined;
+      let appliesWhen: AppliesWhen | undefined;
+      let aliases: string[] | undefined;
+      if (type === 'decision') {
+        try {
+          decisionKey = assignDecisionKey(input.decisionKey, replace ? old?.decisionKey : base?.decisionKey);
+          appliesWhen = normalizeAppliesWhen(input.appliesWhen !== undefined ? input.appliesWhen : (replace ? old?.appliesWhen : base?.appliesWhen));
+        } catch (err) {
+          throw new MemoryError(err instanceof Error ? err.message : '决策条件无效');
+        }
+        aliases = tags(input.aliases ?? base?.aliases ?? []);
+        if (status === 'active') {
+          const conflicts = findDecisionConflicts(
+            state.entries.values(), root, decisionKey, appliesWhen,
+            old ? new Set([old.id]) : undefined,
+          );
+          if (conflicts.length > 0) {
+            throw new MemoryError('存在冲突的生效决定，请先处理冲突（替代或按条件共存）');
+          }
+        }
+      }
       let total = pinned ? memoryLine(type, content).length + 1 : 0;
       for (const e of state.entries.values()) {
         if (e.root !== root || e.id === old?.id) continue;
-        if (key(e.content) === key(content) && (status === 'candidate' || e.status === 'active')) {
-          if (status === 'candidate') return false;
+        if (status === 'candidate' && isDuplicateDecisionCandidate(e, {
+          root, type, normalizedContent: key(content), decisionKey,
+          explicitDecisionKey: Boolean(input.decisionKey || base?.decisionKey),
+          appliesWhen, source: source ?? base?.source,
+        }, key)) {
+          return false;
+        }
+        if (status === 'active' && e.status === 'active' && key(e.content) === key(content) &&
+            (type !== 'decision' || e.type !== 'decision' || sameCondition(e.appliesWhen, appliesWhen))) {
           throw new MemoryError('同一范围已有相同记忆');
         }
         if (e.status === 'active' && e.pinned) total += memoryLine(e.type, e.content).length + 1;
@@ -323,6 +560,11 @@ export function changeMemory(cwd: string, root: string, input: MemoryInput, sour
         ...(type === 'dead_end' ? {
           invalidationCondition: clean(input.invalidationCondition ?? base?.invalidationCondition ?? '', 240),
           deadEndRef: cleanRef(input.deadEndRef ?? base?.deadEndRef),
+        } : {}),
+        ...(type === 'decision' ? {
+          decisionKey,
+          ...(appliesWhen ? { appliesWhen } : {}),
+          ...(aliases?.length ? { aliases } : {}),
         } : {}),
         reason: clean(input.reason ?? base?.reason ?? '', 500),
         topics: tags(input.topics ?? base?.topics ?? []), files: tags(input.files ?? base?.files ?? []),
@@ -357,11 +599,15 @@ function memoryLine(type: MemoryType, content: string, entry?: Entry) {
   const source = entry?.source ? '原文可查，' : '';
   const fields = [label + '（历史意见，' + source + '未经实验核实） ' + JSON.stringify(content)];
   if (entry?.reason) fields.push('原因 ' + JSON.stringify(entry.reason));
+  if (entry?.type === 'decision' && entry.appliesWhen) {
+    fields.push('适用条件 ' + JSON.stringify(`${entry.appliesWhen.dimension}=${entry.appliesWhen.value}`));
+  }
   if (entry?.invalidationCondition) fields.push('重试条件 ' + JSON.stringify(entry.invalidationCondition));
   return fields.join(' · ');
 }
 
 export interface RecallStats {
+  conditionSkipped?: boolean;
   unavailable: number;
   oversized: number;
 }
@@ -369,18 +615,36 @@ export interface RecallStats {
 export function recallMemories(cwd: string, root: string, query: string,
     stats?: RecallStats, canReadSource?: (sessionId: string) => boolean) {
   let remaining = 1500;
-  const hits = [];
-  for (const { entry, match } of readMemories(cwd).search(root, query)) {
-    const { id, revision, pinned, source } = entry;
+  const hits: { id: string; revision: number; pinned: boolean; line: string; match: string; aliasId?: string; conditional?: boolean }[] = [];
+  const seenIds = new Set<string>();
+  const state = readMemories(cwd);
+  const canAccess = (entry: Entry) =>
+    !entry.source || ((!canReadSource || canReadSource(entry.source.sessionId)) && !!readEvidence(cwd, entry.source));
+
+  const visible = (entry: Entry) => {
+    if (canAccess(entry)) return true;
+    if (stats) stats.unavailable++;
+    return false;
+  };
+  for (const { entry, match } of state.search(root, query, 5, visible, stats)) {
+    const { id, revision, pinned } = entry;
     const line = memoryLine(entry.type, entry.content, entry);
     if (!pinned && line.length + 1 > remaining) { if (stats) stats.oversized++; continue; }
-    if (source && ((canReadSource && !canReadSource(source.sessionId)) || !readEvidence(cwd, source))) {
-      if (stats) stats.unavailable++;
-      continue;
-    }
     if (!pinned) remaining -= line.length + 1;
+    seenIds.add(id);
     // Keep file paths and labels out of persistent turn diagnostics.
-    hits.push({ id, revision, pinned, line, match: pinned ? '常驻' : match === '关键词匹配' ? match : '主题或文件匹配' });
+    hits.push({ id, revision, pinned, line, conditional: !!entry.appliesWhen, match: pinned ? '常驻' : match === '关键词匹配' ? match : '主题或文件匹配' });
+  }
+
+  if (query.trim()) {
+    for (const { entry, match, aliasId } of state.resolveSupersededDecisions(root, query, 5, canAccess, stats)) {
+      if (seenIds.has(entry.id)) continue;
+      const line = memoryLine(entry.type, entry.content, entry);
+      if (line.length + 1 > remaining) { if (stats) stats.oversized++; continue; }
+      remaining -= line.length + 1;
+      seenIds.add(entry.id);
+      hits.push({ id: entry.id, revision: entry.revision, pinned: entry.pinned, line, match, aliasId, conditional: !!entry.appliesWhen });
+    }
   }
   return hits;
 }

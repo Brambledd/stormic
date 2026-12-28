@@ -52,6 +52,7 @@ import { PassLoopTracker } from './guards.js';
 import { TurnInboxManager } from './inbox.js';
 import { formatUserMessagePayload, branchMetadata, type BranchSelection } from './lineage.js';
 import { extractDecisionLedger, mergeLedgerIntoPinnedBrief } from './ledger.js';
+import { resolveDecisionChain } from './decision-policy.js';
 import { loadProjectMemory } from './memory.js';
 import { changeMemory, digest, evidence, suggestMemory, readMemories, readEvidence, recallMemories, type MemoryInput } from './memory-store.js';
 import {
@@ -167,6 +168,7 @@ interface TurnExecutionOptions {
   readonly handoff?: boolean;
   readonly recallSeqs?: readonly number[];
   readonly independentReanswer?: boolean;
+  readonly cleanReEval?: boolean;
   readonly compacting?: 'part' | 'final';
   readonly parentMessageSeq?: number;
   readonly queuedAt?: number;
@@ -508,6 +510,10 @@ export class BrainstormRoom {
 
   getExecutionRootId(): string {
     return this.executionRootId;
+  }
+
+  canAccessMemorySource(sessionId: string): boolean {
+    return this.canReadMemorySource(sessionId);
   }
 
   getBindingRevision(): number {
@@ -1677,10 +1683,10 @@ export class BrainstormRoom {
     if (!binding.memoryDelivery?.length) return true;
     if (!this.isProjectMemoryEnabled()) return false;
     try {
-      const { entries } = readMemories(this.memoryCwd);
+      const memory = readMemories(this.memoryCwd);
       return binding.memoryDelivery.every(({ id, revision }) => {
-        const item = entries.get(id);
-        return item?.root === this.executionRootId && item.status === 'active' && item.revision === revision &&
+        const item = memory.entries.get(id);
+        return item?.root === this.executionRootId && !memory.hasConflict(item) && item.status === 'active' && item.revision === revision &&
           (!item.source || (this.canReadMemorySource(item.source.sessionId) && !!readEvidence(this.memoryCwd, item.source)));
       });
     } catch { return false; }
@@ -2599,13 +2605,14 @@ export class BrainstormRoom {
         });
       }
       const blind = opts.independentReanswer;
-      const isolated = blind || phase === 'goal:pre-mortem' || scenario === 'workflow' || !!opts.compacting || Boolean(opts.cwdOverride);
+      const cleanReEval = opts.cleanReEval === true;
+      const isolated = blind || cleanReEval || phase === 'goal:pre-mortem' || scenario === 'workflow' || !!opts.compacting || Boolean(opts.cwdOverride);
       const roundtable = waveContext?.roundtableSessions;
-      const slotKind = blind ? 'blind-reanswer' : roundtable ? 'roundtable' : opts.compacting ? 'compaction' : isolated ? 'workflow' :
+      const slotKind = blind ? 'blind-reanswer' : cleanReEval ? 'clean-reeval' : roundtable ? 'roundtable' : opts.compacting ? 'compaction' : isolated ? 'workflow' :
         scenario === 'roundtable-aside' ? 'aside' : downgradedToReadOnly ? 'observer' : 'primary';
       // Wave-local threads share only this roundtable's stages, never ordinary cursors or receipts.
       const saveSlot = (next: AgentSessionSlot) => {
-        if (slotKind === 'blind-reanswer' || phase === 'goal:pre-mortem') return;
+        if (slotKind === 'blind-reanswer' || slotKind === 'clean-reeval' || phase === 'goal:pre-mortem') return;
         if (slotKind === 'roundtable') roundtable!.set(agent.id, next);
         else this.saveAgentSlotState(agent.id, slotKind, next);
       };
@@ -2820,31 +2827,49 @@ export class BrainstormRoom {
         const activeCompaction = (isolated && !opts.compacting) || this.strictBlind ? undefined : this.currentCompaction();
         sentGeneration = this.compactionGeneration;
         let memoryHits: ReturnType<typeof recallMemories> | undefined;
+        let clarifyCondition = false;
+        const stillValid = (hit: { id: string; revision: number }) => {
+          const aliasId = memoryHits?.find(h => h.id === hit.id)?.aliasId;
+          if (!this.isProjectMemoryEnabled() || this.strictBlind) return false;
+          if (!aliasId) return this.memoryBindingValid({ memoryDelivery: [hit] });
+          try {
+            const memory = readMemories(this.memoryCwd);
+            const chain = resolveDecisionChain(memory.entries, this.executionRootId, aliasId,
+              entry => !entry.source || (this.canReadMemorySource(entry.source.sessionId) && !!readEvidence(this.memoryCwd, entry.source)));
+            return chain.status === 'resolved' && !memory.hasConflict(chain.current) && chain.current.id === hit.id && chain.current.revision === hit.revision;
+          } catch { return false; }
+        };
         let memoryReason: TurnPromptSummary['memoryReason'];
         let memoryQuerySource: TurnPromptSummary['memoryQuerySource'];
         if (rebuild) {
           memoryReason = 'changed';
           memoryQuerySource = rebuild.source;
           memoryHits = rebuild.hits;
-        } else if (!isolated && this.isProjectMemoryEnabled() && !this.strictBlind) {
+        } else if ((!isolated || cleanReEval) && this.isProjectMemoryEnabled() && !this.strictBlind) {
           const seq = opts.replyToSeq;
-          const item = seq && snapshot.view.ordered
-            ? snapshot.messages[afterSeq(snapshot.messages, snapshot.view.end, seq - 1)] : undefined;
+          const item = seq
+            ? (cleanReEval
+              ? snapshot.messages.find(m => m.seq === seq)
+              : snapshot.view.ordered
+                ? snapshot.messages[afterSeq(snapshot.messages, snapshot.view.end, seq - 1)]
+                : undefined)
+            : undefined;
           const lead = this.config.goalMemoryMode === 'lead' && scenario === 'goal-lead' &&
             phase !== 'goal:lead-repair' && opts.goalMemoryQuery !== undefined;
           const query = lead ? opts.goalMemoryQuery! :
             item && item.seq === seq && item.role === 'user' ? item.content : '';
           memoryQuerySource = lead ? 'goal' : query ? 'message' : 'none';
-          const stats = { unavailable: 0, oversized: 0 };
+          const stats = { unavailable: 0, oversized: 0, conditionSkipped: false };
           try {
             memoryHits = recallMemories(this.memoryCwd, this.executionRootId, query, stats, this.canReadMemorySource);
+            clarifyCondition = stats.conditionSkipped && !memoryHits.some(hit => hit.conditional);
             if (!memoryHits.some(hit => !hit.pinned)) {
               memoryReason = !query.trim() ? 'no_query' : stats.unavailable ? 'source' : stats.oversized ? 'budget' : 'no_match';
             }
           }
           catch { memoryReason = 'error'; this.emit({ type: 'notice', level: 'warn', text: '结构化记忆读取失败，本轮未注入，请检查记忆日志。' }); }
         }
-        const requiredSeqs = [isolated && !blind ? undefined : opts.replyToSeq, opts.parentMessageSeq, ...reviewSeqs]
+        const requiredSeqs = [isolated && !blind && !cleanReEval ? undefined : opts.replyToSeq, opts.parentMessageSeq, ...reviewSeqs]
           .filter((seq): seq is number => seq !== undefined && !opts.inboxRelaySource?.seqs.includes(seq));
         const recallable = slotKind === 'primary' && snapshot.view.ordered && (scenario === 'free-pass' || scenario === 'summarize');
         const scope = slotKind === 'primary' ? this.recallScope(agent, effectivePermissionMode) : undefined;
@@ -2888,7 +2913,7 @@ export class BrainstormRoom {
             permissionMode: effectivePermissionMode,
             ...(projectMemory ? { projectMemory } : {}),
             pinnedBrief: isolated ? undefined : this.meta.pinnedBrief,
-            memoryHits,
+            memoryHits, clarifyCondition,
             memoryChanged: !isolated && (revoked || (!!this.activeCompaction && !activeCompaction)),
             ...((!isolated || opts.compacting === 'final') && activeCompaction ? { activeCompaction } : {}),
             scenario,
@@ -2920,8 +2945,7 @@ export class BrainstormRoom {
             assembled = assemble([]);
           }
           // Rebuild both prompt formats together if a concurrent writer revoked a reference.
-          const validHits = assembled.summary.memoryHits?.filter(hit =>
-            this.memoryBindingValid({ memoryDelivery: [hit] }));
+          const validHits = assembled.summary.memoryHits?.filter(stillValid);
           if (validHits && validHits.length !== assembled.summary.memoryHits?.length) {
             memoryHits = memoryHits?.filter(hit => validHits.some(valid => valid.id === hit.id));
             memoryReason = 'changed';
@@ -2999,8 +3023,7 @@ export class BrainstormRoom {
           // Abort may arrive during asynchronous baseline capture, before
           // an adapter has installed its own cancellation listener.
           if (turnSignal.aborted) break;
-          const survivors = attemptSummary.memoryHits?.filter(hit =>
-            this.memoryBindingValid({ memoryDelivery: [hit] }));
+          const survivors = attemptSummary.memoryHits?.filter(stillValid);
           if (survivors && survivors.length !== attemptSummary.memoryHits?.length) {
             // Attachment I/O can race revocation. Each rebuild strictly shrinks the
             // original set, without spending an invocation or adding new candidates.
@@ -3014,6 +3037,9 @@ export class BrainstormRoom {
           }
           rebuild = undefined;
           for (const { id, revision } of attemptSummary.memoryHits ?? []) {
+            // A native session cannot forget a conditional decision or an old alias dependency.
+            const sent = memoryHits?.find(hit => hit.id === id);
+            if (sent?.aliasId || sent?.conditional) ambiguous = true;
             if (delivered.has(id) && delivered.get(id)!.revision !== revision) ambiguous = true;
             delivered.set(id, { id, revision });
           }
@@ -4455,6 +4481,36 @@ export class BrainstormRoom {
         visibleMessagesSnapshot: fixedSnapshot(prefix), forceReadOnly: true,
         messageMeta: { independentReanswer: true, blindToSeqs },
         taskInstruction: '独立回答最后一条用户提问。忽略原来的成员路由，不要传球，也不要读取讨论室日志或其他成员的回答。',
+      });
+    });
+  }
+
+  /**
+   * Re-evaluate a user question in a completely clean session with only the user question,
+   * active constraints, and freshly verified active decisions (no old summaries, handoffs, or native sessions).
+   */
+  reEvaluateWithFreshSession(replyToSeq: number, agentId: string): Promise<void> {
+    const question = this.messages.find(m => m.seq === replyToSeq && m.role === 'user');
+    const agent = this.workflowMembers().find(a => a.id === agentId);
+    if (!question || !agent) {
+      throw new TaskNotAcceptedError('请选择有效的用户提问和已启用成员。');
+    }
+    const cleanSnapshot = fixedSnapshot([{ ...question, targets: [agent.id] }]);
+    return this.runWithWaveController(async wave => {
+      await this.executeAgentTurn({
+        agent,
+        scenario: 'free-pass',
+        phase: '干净重评',
+        hop: 0,
+        cleanReEval: true,
+        waveId: wave.waveId,
+        waveContext: wave,
+        signal: wave.signal,
+        replyToSeq: question.seq,
+        visibleMessagesSnapshot: cleanSnapshot,
+        forceReadOnly: true,
+        messageMeta: { cleanReEval: true, reEvalReplyToSeq: question.seq },
+        taskInstruction: '基于当前用户问题、有效约束与最新核验的项目决定进行干净重评；不要依赖旧摘要、旧交接或历史原生会话。',
       });
     });
   }
