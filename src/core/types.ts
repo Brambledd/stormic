@@ -117,6 +117,7 @@ export interface BrainstormConfig {
   /** Enable SHA-256 static prompt deduplication on verified resumed native CLI sessions (default false). */
   nativeContextDedup?: boolean;
   goalMemoryMode?: 'off' | 'lead';
+  associationMode?: 'off' | 'shadow';
   contextPolicy?: { dynamicBudget?: boolean; autoHandoff?: boolean; autoRecall?: boolean; reserveTokens?: number };
   /** Max agent turns dispatched within a single wave (0 = unlimited). */
   maxTurnsPerWave?: number;

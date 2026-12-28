@@ -1,3 +1,12 @@
+import { concepts, type Concept } from './memory-association.js';
+
+export function buildAssociationQuery(original: string) {
+  const explicit = concepts(original.slice(0, 2000));
+  const inferred: Concept[] = [];
+  if (explicit.includes('load.all') && !explicit.includes('memory.peak')) inferred.push('memory.peak');
+  return { original, explicit, inferred };
+}
+
 // Only structured fields may participate. Never tokenize a generated plan or summary.
 export function buildGoalMemoryQuery(input: Record<string, unknown>): string {
   const parts = new Set<string>();

@@ -490,6 +490,7 @@ export class BrainstormRoom {
   private readonly workspaceLease: WorkspaceLease;
   private readonly coordinator: WorkspaceCoordinator;
   private readonly memoryCwd: string;
+  private readonly associationStats = { queries: 0, candidates: 0 };
   private readonly canReadMemorySource: (sessionId: string) => boolean;
   private readonly executionRootId: string;
   private bindingRevision: number;
@@ -510,6 +511,10 @@ export class BrainstormRoom {
 
   getExecutionRootId(): string {
     return this.executionRootId;
+  }
+
+  getAssociationStats() {
+    return { ...this.associationStats };
   }
 
   canAccessMemorySource(sessionId: string): boolean {
@@ -2862,6 +2867,15 @@ export class BrainstormRoom {
           const stats = { unavailable: 0, oversized: 0, conditionSkipped: false };
           try {
             memoryHits = recallMemories(this.memoryCwd, this.executionRootId, query, stats, this.canReadMemorySource);
+            if (this.config.associationMode === 'shadow' && !cleanReEval && query.trim() &&
+                (lead || !scenario.startsWith('goal-'))) {
+              try {
+                const candidates = readMemories(this.memoryCwd).associations(
+                  this.executionRootId, query, this.canReadMemorySource, new Set(memoryHits.map(hit => hit.id)));
+                this.associationStats.queries++;
+                this.associationStats.candidates += candidates.length;
+              } catch { /* Optional observation must not affect direct recall or dispatch. */ }
+            }
             clarifyCondition = stats.conditionSkipped && !memoryHits.some(hit => hit.conditional);
             if (!memoryHits.some(hit => !hit.pinned)) {
               memoryReason = !query.trim() ? 'no_query' : stats.unavailable ? 'source' : stats.oversized ? 'budget' : 'no_match';

@@ -1,4 +1,6 @@
 import { decisionCandidate } from './decision-candidate.js';
+import { RiskIndex, RULE_VERSION } from './memory-association.js';
+import { buildAssociationQuery } from './memory-query.js';
 import { dataDirName } from './brand.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -235,6 +237,34 @@ export class MemoryState {
   private readonly codes = new Map<string, Set<string>>();
   validBytes = 0;
   private readonly activeDecisions = new Map<string, Set<Entry>>();
+  private readonly risks = new Map<string, RiskIndex>();
+  private readonly cwd?: string;
+
+  constructor(cwd?: string) { this.cwd = cwd; }
+
+  associations(root: string, query: string, canRead: (sessionId: string) => boolean,
+      direct?: ReadonlySet<string>) {
+    const deadline = performance.now() + 50;
+    const { original, explicit, inferred } = buildAssociationQuery(query);
+    if (!explicit.includes('load.all') ||
+        !(explicit.includes('memory.peak') || inferred.includes('memory.peak'))) return [];
+    let index = this.risks.get(root);
+    if (index?.ruleVersion !== RULE_VERSION) {
+      // Backfill once from the replayed state. Off mode does no concept extraction.
+      index = new RiskIndex();
+      for (const item of this.entries.values()) {
+        if (item.root === root) index.update(item);
+      }
+      this.risks.set(root, index);
+    }
+    return index.lookup((id, revision) => {
+      if (direct?.has(id)) return false;
+      const item = this.entries.get(id);
+      return item?.root === root && item.status === 'active' && item.revision === revision &&
+        appliesTo(item.appliesWhen, original) && (!item.source ||
+          (!!this.cwd && canRead(item.source.sessionId) && !!readEvidence(this.cwd, item.source)));
+    }, deadline);
+  }
 
   // Check the whole topic, including siblings outside the search results.
   hasConflict(entry: Entry): boolean {
@@ -280,6 +310,7 @@ export class MemoryState {
         }
       }
       this.entries.set(next.id, next);
+      this.risks.get(next.root)?.update(next);
       if (next.status === 'active' || next.status === 'superseded') {
         for (const code of decisionCodes(next)) {
           if (!this.codes.has(code)) this.codes.set(code, new Set());
@@ -466,7 +497,7 @@ export function readMemories(cwd: string): MemoryState {
   const version = stamp(file);
   const cached = cache.get(file);
   if (cached?.stamp === version) return cached.state;
-  const state = new MemoryState();
+  const state = new MemoryState(cwd);
   if (version) {
     const log = readFileSync(file);
     // A single line commits the entire transition, including both sides of a replacement.
