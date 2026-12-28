@@ -1,4 +1,4 @@
-import { it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +26,37 @@ const negatives = [
   '如何避免一次性加载@','@峰值内存怎么测','今天下雨，想看@',
 ];
 const content = '订单全量读入造成峰值内存超限';
+
+it.each(['lesson','dead_end'] as const)('keeps explicit conditions on %s across edits, replacement and replay',type=>{
+  const cwd=temp();
+  changeMemory(cwd,'primary',{action:'create',type,requestId:'prod-only',content,
+    appliesWhen:{dimension:'env',value:'prod'}});
+  const item=readMemories(cwd).list('primary')[0]!;
+  changeMemory(cwd,'primary',{action:'edit',requestId:'edit-one',id:item.id,revision:1,reason:'重试失败'});
+  changeMemory(cwd,'primary',{action:'replace',requestId:'replace-one',id:item.id,revision:2,content:content+'两次'});
+  const file=memoryLog(cwd);
+  writeFileSync(file,readFileSync(file,'utf8')+'\n');
+  expect(observe(cwd,'全量加载图片')).toEqual([]);
+  expect(observe(cwd,'全量加载图片 env=test')).toEqual([]);
+  expect(observe(cwd,'全量加载图片，生产环境')).toHaveLength(1);
+  expect(recallMemories(cwd,'primary','订单全量读入 env=test')).toEqual([]);
+});
+
+it('stops cold backfill at its deadline without exposing a partial index, then resumes',()=>{
+  const state=new MemoryState();
+  for (const id of ['z','c','a','b']) state.apply({request:id,signature:id,entries:[{
+    id,revision:1,root:'primary',type:'lesson',status:'active',content,reason:'',files:[],topics:[],updatedAt:1,pinned:false,
+  }]});
+  const advance=vi.spyOn(performance,'now').mockReturnValueOnce(0).mockReturnValueOnce(1).mockReturnValue(60);
+  const iterate=vi.spyOn(state.entries,'values');
+  try {
+    expect(state.associations('primary','全量加载图片',()=>true)).toEqual([]);
+    expect(iterate.mock.results[0]?.value.next().done).toBe(false);
+  } finally {
+    advance.mockRestore(); iterate.mockRestore();
+  }
+  expect(state.associations('primary','全量加载图片',()=>true).map(c=>c.id)).toEqual(['a','b']);
+});
 
 it.each([
   '能不能一次性加载图片？','要不要把照片整个放到内存里？','把整份音频都读到内存里会不会很占空间？',

@@ -1,4 +1,5 @@
-import { it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach, vi } from 'vitest';
+import { WorkspaceRuntime } from '../src/web/workspace-runtime.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,34 @@ function temp(){
   return dir;
 }
 afterEach(()=>{for(const dir of dirs.splice(0)) rmSync(dir,{recursive:true,force:true});});
+
+it('rechecks live source permissions after the shadow index is warm',async()=>{
+  const cwd=temp();
+  const runtime=new WorkspaceRuntime({
+    record:{id:'test',name:'test',rootPath:cwd,isStartup:true,addedAt:1,fsIdentity:{dev:'1',ino:'1'},
+      preferences:{permissionMode:'read-only',fallbackTarget:'last-responder',maxAutoHops:1}},
+    config:{...DEFAULT_CONFIG,associationMode:'shadow'},adapters:new Map(),newSession:true,
+    roomCloseTimeoutMs:100,isRemote:false,worktreeRegistryDir:join(cwd,'registry'),
+    callbacks:{onRoomEvent(){},onGitChanged(){},onActivityChanged(){},onRoomSettled(){},onGetVisibleRooms:()=>new Set()},
+  });
+  try {
+    const source=runtime.selected, room=runtime.createRoom(), sid=source.sessionId;
+    const msg={id:'msg',seq:1,role:'user' as const,senderId:'u',senderName:'U',timestamp:1,content:'全量读取订单导致内存超限'};
+    runtime.store.appendMessage(sid,msg);
+    changeMemory(cwd,'primary',{action:'create',requestId:'room-source',type:'lesson',content:msg.content},evidence(sid,msg));
+    const lookup=()=>readMemories(cwd).associations('primary','全量加载图片',id=>room.canAccessMemorySource(id));
+    expect(lookup()).toHaveLength(1);
+    runtime.deleting.add(sid);
+    expect(lookup()).toEqual([]);
+    runtime.deleting.delete(sid);
+    const blind=vi.spyOn(source,'strictBlind','get').mockReturnValue(true);
+    expect(lookup()).toEqual([]);
+    blind.mockRestore();
+    expect(lookup()).toHaveLength(1);
+    source.seal();
+    expect(lookup()).toEqual([]);
+  } finally {await runtime.dispose();}
+});
 
 it.each([['pilot','off'],['shadow','shadow'],[true,'off'],[undefined,'off']])(
   'only enables explicit shadow configuration: %s',(mode,expected)=>{
