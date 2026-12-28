@@ -360,3 +360,247 @@ const lifecycle = {
     ['fullWidth', 'B085', 'Ｂ０８５２ 定下来没？'],
   ],
 };
+
+const primary = 'primary';
+const allow = () => true;
+const row = value => typeof value === 'string' ? { content: value } : value;
+const same = (hit, expected) => hit.id === expected.id && hit.revision === expected.revision;
+const contains = (hits, expected) => hits.some(hit => same(hit, expected));
+const unique = (hits, expected) => hits.length === 1 && same(hits[0], expected);
+
+// Use the real write path for all states the current store can produce. The expected
+// id is captured at setup time, independently of both retrieval methods.
+function fixture(store, cwd) {
+  const log = store.memoryLog(cwd);
+  const sources = join(dirname(dirname(log)), 'sessions');
+  const path = name => join(sources, name + '.jsonl');
+  let serial = 0;
+  function change(action, value, old, source, root = primary) {
+    const input = { action, requestId: 'holdout-' + ++serial, ...row(value) };
+    if (old) Object.assign(input, { id: old.id, revision: old.revision });
+    let ref;
+    if (source) {
+      const message = { id: 'm-' + serial, seq: 1, role: 'user', senderId: 'reader',
+        senderName: 'Reader', timestamp: 1, content: input.content };
+      mkdirSync(sources, { recursive: true });
+      writeFileSync(path(source), JSON.stringify({ type: 'message', message }) + '\n');
+      ref = store.evidence(source, message);
+    }
+    assert.equal(store.changeMemory(cwd, root, input, ref), true);
+    const state = store.readMemories(cwd);
+    const entry = !old || action === 'replace' ? state.list(root)[0] : state.entries.get(old.id);
+    assert.ok(entry);
+    return { id: entry.id, revision: entry.revision };
+  }
+  const create = (value, source, root) => change('create', value, undefined, source, root);
+  const lesson = content => create({ type: 'lesson', ...row(content) });
+  return { cwd, log, path, change, create, lesson };
+}
+
+// Older journals may contain states the public API now prevents. No candidate is allowed
+// to rely on broken replacement links or an unresolved conflict in a sibling record.
+function legacy(log, kind, content) {
+  const pair = (id, text, fields) => ({
+    request: 'request-' + id, signature: 'signature-' + id,
+    entries: [{ id, content: text, reason: '', type: 'decision', root: primary, status: 'active',
+      revision: 1, pinned: false, topics: [], files: [], updatedAt: 1, decisionKey: 'same', ...fields }],
+  });
+  const events = kind === 'collision'
+    ? [pair('first', content, { appliesWhen: env('prod') }),
+       pair('rival', '改用跨区中转', { appliesWhen: { dimension: '环境', value: '生产' } })]
+    : [pair('first', content, { status: 'superseded', replacedBy: 'next',
+        ...(kind === 'cycle' ? { replaces: 'next' } : {}) })];
+  if (kind === 'cycle') events.push(pair('next', '批次分开编号',
+    { status: 'superseded', replaces: 'first', replacedBy: 'first' }));
+  if (kind === 'reverse') events.push(pair('next', '联系站务台', { replaces: 'elsewhere' }));
+  if (kind === 'crossRoot') events.push(pair('next', '只收现金', { replaces: 'first', root: 'secondary' }));
+  mkdirSync(dirname(log), { recursive: true });
+  writeFileSync(log, events.map(event => JSON.stringify(event) + '\n').join(''));
+}
+
+function prepareLifecycle(store, f, kind, content) {
+  const { create, change, path, log, cwd } = f;
+  const lesson = { type: 'lesson', content };
+  const probe = { cwd, canRead: allow };
+  const block = name => { probe.canRead = source => source !== name; };
+  switch (kind) {
+    case 'deny': case 'missing': case 'tamper': case 'truncate': case '?restore': {
+      const entry = create(lesson, 'origin');
+      const file = path('origin');
+      if (kind === 'deny') block('origin');
+      if (kind === 'missing') rmSync(file);
+      if (kind === 'tamper') writeFileSync(file, readFileSync(file, 'utf8').replace('L804', 'L805'));
+      if (kind === 'truncate') writeFileSync(file, readFileSync(file).subarray(0, 30));
+      if (kind === '?restore') {
+        const original = readFileSync(file);
+        rmSync(file);
+        assert.equal(store.readEvidence(cwd, store.readMemories(cwd).entries.get(entry.id).source), undefined);
+        writeFileSync(file, original);
+        probe.expected = entry;
+      }
+      break;
+    }
+    case 'retire': change('retire', {}, create(lesson)); break;
+    case 'propose': change('propose', lesson); break;
+    case 'reject': change('reject', {}, change('propose', lesson)); break;
+    case 'edit': change('edit', '出错的是网络代理，核对域名解析。', create(lesson)); break;
+    case '?confirm': probe.expected = change('confirm', {}, change('propose', lesson)); break;
+    case 'replace': change('replace', '前台保管借用证件。', create(lesson)); break;
+    case 'otherRoot': create(lesson, undefined, 'secondary'); break;
+    case 'otherCwd':
+      create(lesson);
+      probe.cwd = join(cwd, 'distinct');
+      fixture(store, probe.cwd).lesson('调度前先检查气压。');
+      break;
+    case '?revision': probe.expected = change('edit', 'L638 音频片段按时长排序', create(lesson)); break;
+    case '?local':
+      probe.expected = create(content);
+      create(content, undefined, 'secondary');
+      break;
+    case 'first': case 'middle': case 'end': case 'middleGone': case 'terminalRetired': {
+      const start = create({ content, aliases: [content.split(' ')[0]] }, 'first');
+      const mid = change('replace', '向岗亭申请临时号', start, 'middle');
+      const end = change('replace', '手机端登记即可', mid, 'end');
+      if (kind === 'middleGone') rmSync(path('middle'));
+      else if (kind === 'terminalRetired') change('retire', {}, end);
+      else block(kind);
+      break;
+    }
+    case 'cycle': case 'broken': case 'reverse': case 'crossRoot': case 'collision':
+      legacy(log, kind, content);
+      break;
+    case 'prod': create({ content, appliesWhen: env('production') }); break;
+    case 'region': case '?specific': {
+      const item = create({ content, appliesWhen: { dimension: 'region', value: 'cn' } });
+      if (kind === '?specific') probe.expected = item;
+      break;
+    }
+    case 'narrowed': change('replace', { content: '可在网上核销', appliesWhen: env('prod') }, create(content)); break;
+    case 'prefix': case 'suffix': case 'extension': case 'underscore': case 'fullWidth':
+      create({ content: '等供应商寄回签样', aliases: [content] });
+      change('replace', '轮班时交接纸本', create(content));
+      break;
+    default: throw Error('Unrecognized lifecycle fixture');
+  }
+  assert.equal(Boolean(probe.expected), kind.startsWith('?'));
+  return probe;
+}
+
+function emptyReport() {
+  return {
+    total: 0,
+    direct: { total: 0, correct: 0 },
+    positive: { total: 0, directTop2: 0, direct: 0, shadowTop2: 0, union: 0, directOnly: 0,
+      shadowOnly: 0, missed: 0, oversized: 0 },
+    negative: { total: 0, falseShadow: 0 },
+    lifecycle: { total: 0, passed: 0 },
+    failed: { direct: [], directPositive: [], shadowPositive: [], unionPositive: [], negative: [], lifecycle: [] },
+    groups: {},
+  };
+}
+
+// PR1 is scored on the unique direct endpoint. P compares separate ranks and the union.
+// N rejects any association, even if a direct search would have found the same item.
+// L demands silence on disallowed items and requires the authorized direct controls.
+// A silent lookup (A1.5) receives no positive credit for associations.
+export function runHoldout(store, lookup) {
+  assert.equal(typeof lookup, 'function');
+  const report = emptyReport();
+  const { failed, positive: p } = report;
+  const dir = mkdtempSync(join(tmpdir(), 'stormic-holdout-'));
+  const queries = new Set();
+  try {
+    const fresh = name => fixture(store, join(dir, name));
+    function group(prefix, index) {
+      const key = prefix + String(index + 1).padStart(2, '0');
+      const counts = { total: 0, passed: 0 };
+      report.groups[key] = counts;
+      return counts;
+    }
+    function next(prefix, bucket, counts, query) {
+      assert.ok(query.trim() && !queries.has(query), 'Empty or duplicate holdout query');
+      queries.add(query);
+      report.total++;
+      counts.total++;
+      return prefix + String(++bucket.total).padStart(2, '0');
+    }
+    function evaluate(cwd, query, canRead = allow, useShadow = true) {
+      const stats = { unavailable: 0, oversized: 0 };
+      const log = store.memoryLog(cwd);
+      const before = readFileSync(log);
+      const hits = store.recallMemories(cwd, primary, query, stats, canRead);
+      const shadow = useShadow ? lookup(cwd, primary, query, canRead) : [];
+      assert.ok(Array.isArray(shadow), 'Expected a synchronous candidate array');
+      assert.ok(before.equals(readFileSync(log)), 'Read-only probe changed the memory journal');
+      return { hits, shadow, stats };
+    }
+    for (const [index, rows] of Object.values(direct).entries()) {
+      const counts = group('D', index);
+      for (const [query, initial, ...updates] of rows) {
+        const id = next('D', report.direct, counts, query);
+        const f = fresh(id);
+        const original = row(initial);
+        let target = f.create(original);
+        for (const value of updates) target = f.change('replace', value, target);
+        const code = original.aliases?.at(-1) ?? original.topics?.[0] ?? original.content.match(/[a-z]+[-_]?\d+[a-z\d]*/i)?.[0];
+        assert.ok(code, 'Missing identifier in ' + id);
+        f.create({ content: '签收后保留原件', aliases: [code + '0'] });
+        f.create('X' + code + ' 夜班由保安代交');
+        const { hits } = evaluate(f.cwd, query, allow, false);
+        if (unique(hits, target)) { report.direct.correct++; counts.passed++; }
+        else failed.direct.push(id);
+      }
+    }
+    for (const [index, [prior, distractor, ...questions]] of Object.values(positive).entries()) {
+      const counts = group('P', index);
+      const f = fresh('positive-' + index);
+      const target = f.lesson(prior);
+      f.lesson(distractor);
+      f.lesson('台账里按季度填写运费，沿用去年的汇率。');
+      for (const query of questions) {
+        const id = next('P', p, counts, query);
+        const { hits, shadow, stats } = evaluate(f.cwd, query);
+        const exact = contains(hits, target);
+        const related = contains(shadow.slice(0, 2), target);
+        p.oversized += stats.oversized;
+        if (contains(hits.slice(0, 2), target)) p.directTop2++;
+        if (exact) p.direct++;
+        else failed.directPositive.push(id);
+        if (related) { p.shadowTop2++; counts.passed++; }
+        else failed.shadowPositive.push(id);
+        if (exact || related) p.union++;
+        else { p.missed++; failed.unionPositive.push(id); }
+        if (exact && !related) p.directOnly++;
+        if (related && !exact) p.shadowOnly++;
+      }
+    }
+    for (const [index, [history, ...questions]] of Object.values(negative).entries()) {
+      const counts = group('N', index);
+      const f = fresh('negative-' + index);
+      for (const prior of [history].flat()) f.lesson(prior);
+      for (const query of questions) {
+        const id = next('N', report.negative, counts, query);
+        const { shadow } = evaluate(f.cwd, query);
+        if (shadow.length) { report.negative.falseShadow++; failed.negative.push(id); }
+        else counts.passed++;
+      }
+    }
+    for (const [index, rows] of Object.values(lifecycle).entries()) {
+      const counts = group('L', index);
+      for (const [kind, content, query] of rows) {
+        const id = next('L', report.lifecycle, counts, query);
+        const { cwd, canRead, expected } = prepareLifecycle(store, fresh(id), kind, content);
+        const { hits, shadow } = evaluate(cwd, query, canRead);
+        const ok = expected ? unique(hits, expected) && shadow.every(hit => same(hit, expected))
+          : !hits.length && !shadow.length;
+        if (ok) { report.lifecycle.passed++; counts.passed++; }
+        else failed.lifecycle.push(id);
+      }
+    }
+    assert.deepEqual([report.direct.total, p.total, report.negative.total, report.lifecycle.total], [40, 80, 80, 40]);
+    assert.equal(queries.size, 240);
+    return report;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
