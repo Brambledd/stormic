@@ -1,3 +1,4 @@
+import { decisionCandidate } from './decision-candidate.js';
 import { dataDirName } from './brand.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -387,13 +388,8 @@ export function recallMemories(cwd: string, root: string, query: string,
 export function suggestMemory(message: Message): Pick<MemoryInput, 'content'|'type'|'files'> | undefined {
   if (message.phase || message.meta?.quote || message.meta?.roomMessageId || message.meta?.status || message.meta?.delivery || message.meta?.inboxTargets) return;
   if (message.role === 'user') {
-    const text = message.content.trim();
-    if (text.length > 300 || /[\n?？>]|代码块|假如|如果|不要记住|不用记|无需记|[「“\x60]/.test(text)) return;
-    const instruction = text.replace(/^(?:@\S+\s+)?(?:请)?/, '');
-    if (/^(?:记住|以后统一|今后默认|以后都要)/.test(instruction)) {
-      const content = instruction.replace(/^记住[：:，, ]*/, '').trim();
-      if (content.length >= 4) return { content, type: 'decision' };
-    }
+    const content = decisionCandidate(message.content);
+    if (content) return { content, type: 'decision' };
   }
   if (message.role === 'agent' && Array.isArray(message.meta?.commitNotes)) {
     const note = message.meta.commitNotes[0];
