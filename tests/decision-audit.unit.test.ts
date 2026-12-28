@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { suggestMemory } from '../src/core/memory-store.js';
 
-it.each(['decision-audit', 'decision-blind', 'decision-final'])('audits %s including silent misses', name => {
+it.each(['decision-audit', 'decision-blind', 'decision-final', 'decision-software'])('audits %s including silent misses', name => {
   const lines = readFileSync(new URL('./' + name + '.txt', import.meta.url), 'utf8').trim().split(/\r?\n/);
   const seen = new Set<string>();
   const missed: string[] = [], unexpected: string[] = [];
