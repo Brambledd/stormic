@@ -1,0 +1,71 @@
+import { it, expect, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { changeMemory, recallMemories, evidence, readMemories } from '../src/core/memory-store.js';
+import { BrainstormRoom } from '../src/core/room.js';
+import { SessionStore } from '../src/core/store.js';
+import { DEFAULT_CONFIG } from '../src/core/config.js';
+import { loadConfig } from '../src/core/config.js';
+import type { AgentAdapter } from '../src/core/types.js';
+
+const dirs:string[]=[];
+function temp(){
+  const dir=mkdtempSync(join(tmpdir(),'shadow-'));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(()=>{for(const dir of dirs.splice(0)) rmSync(dir,{recursive:true,force:true});});
+
+it.each([['pilot','off'],['shadow','shadow'],[true,'off'],[undefined,'off']])(
+  'only enables explicit shadow configuration: %s',(mode,expected)=>{
+    const cwd=temp();
+    writeFileSync(join(cwd,'brainstormic.config.json'),JSON.stringify({...DEFAULT_CONFIG,associationMode:mode}));
+    expect(loadConfig(cwd).config.associationMode).toBe(expected);
+    expect(DEFAULT_CONFIG.goalMemoryMode).toBe('off');
+  });
+
+it('does not promote ordinary English words or ambiguous identifiers',()=>{
+  const cwd=temp();
+  for (const [i,content] of ['R731 采用蓝线','R731 采用绿线','the build is slow'].entries())
+    changeMemory(cwd,'primary',{action:'create',requestId:'collision-'+i,content});
+  expect(recallMemories(cwd,'primary','R731 现在怎么接')).toEqual([]);
+  expect(recallMemories(cwd,'primary','R731')).toEqual([]);
+  expect(recallMemories(cwd,'primary','build 现在怎么接')).toEqual([]);
+});
+
+it('checks evidence after indexing and does not return a replaced incident',()=>{
+  const cwd=temp(), store=new SessionStore(cwd), content='全量读入导致内存超限';
+  const msg={id:'msg',seq:1,role:'user' as const,senderId:'u',senderName:'U',timestamp:1,content};
+  store.appendMessage('origin',msg);
+  changeMemory(cwd,'primary',{action:'create',type:'lesson',requestId:'seed-msg',content},evidence('origin',msg));
+  const lookup=()=>readMemories(cwd).associations('primary','全量加载图片',()=>true);
+  const first=lookup()[0]!;
+  expect(first).toBeDefined();
+  writeFileSync(store.getSessionPath('origin'),'');
+  expect(lookup()).toEqual([]);
+  changeMemory(cwd,'primary',{action:'replace',...first,requestId:'replace-msg',type:'lesson',content:'手工核对'});
+  expect(lookup()).toEqual([]);
+});
+
+it.each(['off','shadow'] as const)('lead %s keeps association out of both prompt formats',async mode=>{
+  const cwd=temp(), calls:string[]=[];
+  changeMemory(cwd,'primary',{action:'create',requestId:'sample-order',type:'lesson',content:'PROBE_X 全量读入导致内存超限'});
+  const adapter:AgentAdapter={
+    kind:'openai-api',capabilities:{supportsNativeResume:false,supportsReadOnly:true},
+    async checkAvailable(){return {ok:true};},
+    async *invoke(req){
+      calls.push(req.prompt,JSON.stringify(req.structuredPrompt));
+      yield {type:'text_delta',text:'完成<team-ops>{"tasks":[],"decision":{"action":"complete","reason":"ok"}}</team-ops>'};
+      yield {type:'done'};
+    },
+  };
+  const room=new BrainstormRoom({cwd,store:new SessionStore(cwd),adapters:new Map([[adapter.kind,adapter]]),
+    config:{...DEFAULT_CONFIG,goalMemoryMode:'lead',associationMode:mode,agents:['lead','worker'].map(id=>({
+      id,name:id,role:id,aliases:['@'+id],enabled:true,adapter:adapter.kind,
+    }))}});
+  await room.startGoal({title:'相册',goal:'一次把所有图片读进来可以吗',leadId:'lead',memberIds:['worker'],allowWrite:false,maxTurns:3});
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.join('')).not.toContain('PROBE_X');
+  expect(room.getAssociationStats()).toEqual({queries:mode==='off'?0:1,candidates:mode==='off'?0:1});
+});

@@ -7,6 +7,7 @@ import { BrainstormRoom } from '../src/core/room.js';
 import { DEFAULT_CONFIG } from '../src/core/config.js';
 import type { AgentAdapter } from '../src/core/types.js';
 import { SessionStore } from '../src/core/store.js';
+import { saveProjectMemory } from '../src/core/memory.js';
 
 const dirs: string[] = [];
 function temp() {
@@ -15,6 +16,71 @@ function temp() {
   return dir;
 }
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, {recursive:true,force:true}); });
+
+it.each(['R731','R731 现在怎么接？','请复核ｒ７３１。','R731.','生产环境，r731 怎么办'])(
+  'finds one endpoint before unrelated lexical hits consume the budget: %s', query => {
+    const cwd = temp();
+    changeMemory(cwd,'primary',{action:'create',requestId:'first-old',content:'原编号 R731 走蓝线'});
+    const old = readMemories(cwd).list('primary')[0]!;
+    changeMemory(cwd,'primary',{action:'replace',requestId:'then-new',id:old.id,revision:1,content:'走绿线'});
+    for (let i=0;i<5;i++) changeMemory(cwd,'primary',{action:'create',requestId:'noise-log-'+i,
+      type:'lesson', topics:['现在怎么接','生产环境'],content:'怎么接的说明'+i+'长'.repeat(640)});
+    const [first] = recallMemories(cwd,'primary',query);
+    expect(first?.aliasId).toBe(old.id);
+    expect(first?.line).toContain('当前有效');
+    expect(first?.line).toContain('绿线');
+    expect(first?.line).not.toMatch(/蓝线|已确认|历史意见/);
+  });
+
+it.each(['R7310','XR731','R731-v2','R731_test','r731.log','x/R731'])(
+  'does not select similar codes from matching labels or wording: %s', code => {
+    const cwd = temp();
+    changeMemory(cwd,'primary',{action:'create',requestId:'route-id',aliases:['R731'],topics:['订单导入'],content:'订单导入蓝线'});
+    expect(recallMemories(cwd,'primary',code+' 订单导入现在怎么接？')).toEqual([]);
+  });
+
+it('rejects multiple visible endpoints even when one is a direct alias', () => {
+  const cwd = temp();
+  changeMemory(cwd,'primary',{action:'create',requestId:'old-code',content:'R731 蓝线'});
+  const first = readMemories(cwd).list('primary')[0]!;
+  changeMemory(cwd,'primary',{action:'replace',requestId:'new-code',id:first.id,revision:1,content:'绿线'});
+  changeMemory(cwd,'primary',{action:'create',requestId:'collision',aliases:['R731'],content:'红线'});
+  expect(recallMemories(cwd,'primary','R731')).toEqual([]);
+});
+
+it('does not use shared environment terms to bypass a denied old code', () => {
+  const cwd = temp(), store = new SessionStore(cwd);
+  const m = { id:'m',seq:1,role:'user' as const,senderId:'u',senderName:'U',timestamp:1,content:'原编号 R731'};
+  store.appendMessage('source',m);
+  changeMemory(cwd,'primary',{action:'create',requestId:'old-code',content:m.content},evidence('source',m));
+  const first = readMemories(cwd).list('primary')[0]!;
+  changeMemory(cwd,'primary',{action:'replace',requestId:'new-code',id:first.id,revision:1,content:'生产环境绿线'});
+  expect(recallMemories(cwd,'primary','R731 生产环境',undefined,()=>false)).toEqual([]);
+});
+
+it('ranks a current decision above an old project file in both prompt formats', async () => {
+  const cwd = temp(), calls:string[] = [];
+  saveProjectMemory(cwd,'旧文件 R731 走蓝线');
+  changeMemory(cwd,'primary',{action:'create',requestId:'route-code',content:'R731 走绿线'});
+  const adapter:AgentAdapter = {
+    kind:'openai-api', capabilities:{supportsNativeResume:false,supportsReadOnly:true},
+    async checkAvailable(){return {ok:true};},
+    async *invoke(req){
+      calls.push(req.prompt,JSON.stringify(req.structuredPrompt));
+      yield {type:'text_delta',text:'ok'};
+      yield {type:'done',finalText:'ok'};
+    },
+  };
+  const room = new BrainstormRoom({cwd,store:new SessionStore(cwd),adapters:new Map([[adapter.kind,adapter]]),
+    config:{...DEFAULT_CONFIG,agents:[{id:'one',name:'one',role:'review',aliases:['@one'],enabled:true,adapter:adapter.kind}]}});
+  await room.sendUserMessage('@one R731 现在怎么接？');
+  expect(calls).toHaveLength(2);
+  for (const text of calls) {
+    expect(text).toContain('R731 走绿线');
+    expect(text).toContain('以当前有效的项目决定为准');
+    expect(text).not.toContain('[已确认项目记忆]');
+  }
+});
 
 it('applies visibility before the five-record cutoff', () => {
   const dir = temp(), store = new SessionStore(dir);
