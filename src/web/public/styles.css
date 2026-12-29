@@ -5682,6 +5682,11 @@ select[data-reeval] option { color: CanvasText; background: Canvas; }
 .reply-tools.reply-busy:not(:has(.reply-comparison, button:disabled)) { display:none; }
 .reply-folded > :not(.msg-head, .reply-tools) { display:none !important; }
 .reply-comparison { flex:1 0 100%; min-width:0; padding-top:8px; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
+.reply-view, .reply-view label, .reply-view-source { display:flex; align-items:center; flex-wrap:wrap; gap:4px 7px; }
+.reply-view { color:var(--text-secondary); font-size:12px; gap:4px 12px; }
+.reply-view label { min-width:0; }
+.reply-tools .reply-view-mode { max-width:100%; border-color:var(--border-dim); color:var(--text-primary); }
+.reply-view-badge { padding:0 6px; border-radius:9px; color:light-dark(#335968, #9cbfe6); background:light-dark(#eaf2f3, #2c3036); }
 .reply-picker { display:flex; flex-wrap:wrap; align-items:center; gap:8px; flex-basis:100%; }
 .reply-picker label { display:inline-flex; align-items:center; gap:3px; }
 .reply-comparison > strong { display:block; margin:9px 0 4px; }

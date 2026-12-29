@@ -1,6 +1,7 @@
 import { t } from './i18n.js';
 import { apiFetch, el, getRoomAgents, scopeKey, state, toast } from './state.js';
 import { appendDraft } from './composer.js';
+import { comparisonMode, viewLabels, watchComparisonView } from './comparison-view.js';
 
 function node(tag, text, cls) {
   const n = document.createElement(tag);
@@ -16,18 +17,53 @@ function button(text, click, cls = '') {
   return b;
 }
 
-function comparisonView(result, valid) {
-  const panel = node('section', '', 'reply-comparison');
-  function label(tag, key) {
-    const element = node(tag, t(key));
-    element.dataset.comparisonLabel = key;
-    return element;
+function label(tag, key) {
+  const element = node(tag, t(key));
+  element.dataset.comparisonLabel = key;
+  return element;
+}
+
+function installViewPicker(panel, mode, response, valid, consensus, firstTopic, apply) {
+  const row = node('div', '', 'reply-view');
+  const field = node('label');
+  const select = node('select', '', 'reply-view-mode');
+  for (const [id, key] of Object.entries(viewLabels)) {
+    const option = label('option', key);
+    option.value = id;
+    select.append(option);
   }
+  select.value = mode;
+  field.append(label('span', '对比视图'), select);
+  const source = node('span', '', 'reply-view-source');
+  source.setAttribute('role', 'status');
+  row.append(field, source);
+  panel.prepend(row);
+  const change = watchComparisonView(mode, response, () => panel.isConnected && valid(), view => {
+    source.replaceChildren();
+    if (!view) source.append(label('span', '插件不可用，已显示原版'));
+    if (view?.sources) source.append(label('span', '插件来源'), view.sources.join(' → '));
+    if (view?.badge) source.append(label('span', '分歧数'), node('b', String(view.badge), 'reply-view-badge'));
+    // Only move the agreements. Focus and selection stay on the original position buttons.
+    if (firstTopic && consensus.length) {
+      const anchor = view?.order?.[0] === 'divergences' ? apply : firstTopic;
+      if (consensus.at(-1).nextSibling !== anchor) anchor.before(...consensus);
+    }
+  });
+  select.onchange = () => {
+    source.replaceChildren(label('span', '正在切换视图…'));
+    void change(select.value);
+  };
+}
+
+function comparisonView(response, valid, mode) {
+  const result = response.comparison;
+  const panel = node('section', '', 'reply-comparison');
   if (result.fallbackMarkdown) {
     panel.append(label('strong', '对比原文'), node('p', result.fallbackMarkdown));
     return panel;
   }
-  if (result.consensus.length) panel.append(label('strong', '共同点'), node('p', result.consensus.join(' · ')));
+  const consensus = result.consensus.length ? [label('strong', '共同点'), node('p', result.consensus.join(' · '))] : [];
+  panel.append(...consensus);
   if (!result.divergences.length) panel.append(label('p', '未发现实质分歧。'));
   const selected = new Map();
   const apply = button(t('带入输入框'), () => {
@@ -40,8 +76,11 @@ function comparisonView(result, valid) {
   }, 'reply-apply');
   apply.dataset.comparisonLabel = '带入输入框';
   apply.disabled = true;
+  let firstTopic;
   for (const item of result.divergences) {
-    panel.append(node('strong', item.topic));
+    const topic = node('strong', item.topic);
+    firstTopic ??= topic;
+    panel.append(topic);
     for (const p of item.positions) {
       const chip = button('', () => {
         if (selected.has(chip)) selected.delete(chip);
@@ -56,6 +95,7 @@ function comparisonView(result, valid) {
     }
   }
   if (result.divergences.length) panel.append(apply);
+  if (mode) installViewPicker(panel, mode, response, valid, consensus, firstTopic, apply);
   return panel;
 }
 
@@ -90,12 +130,15 @@ function installComparison(bar, question, answers, cards, valid) {
       picker?.querySelectorAll('input').forEach(input => { input.disabled = true; });
       compare.textContent = t('正在对比…');
       try {
-        const { comparison } = await apiFetch('/api/compare-replies', {
-          method: 'POST', body: JSON.stringify({ sessionId: state.sessionId, replyToSeq: question, messageSeqs: selected }),
+        const mode = comparisonMode();
+        const response = await apiFetch('/api/compare-replies', {
+          method: 'POST', body: JSON.stringify({
+            sessionId: state.sessionId, replyToSeq: question, messageSeqs: selected, comparisonMode: mode,
+          }),
         });
         if (!valid()) return;
         picker?.remove();
-        panel = comparisonView(comparison, valid);
+        panel = comparisonView(response, valid, mode);
         bar.append(panel);
       } catch (err) {
         if (valid()) toast(err.message, 'error');
@@ -186,7 +229,7 @@ export function syncReplyTools() {
   const busy = state.isBusy || state.activeTurns.size || state.strictBlind || state.activeProtocol || !state.executionAvailable;
   const epoch = state.epoch;
   const scope = scopeKey();
-  const stamp = JSON.stringify([document.documentElement.lang, scope, epoch, !!busy, state.messages.length, state.messages.at(-1)?.id,
+  const stamp = JSON.stringify([document.documentElement.lang, scope, epoch, state.comparisonPlugins, !!busy, state.messages.length, state.messages.at(-1)?.id,
     members.map(a => [a.id, a.name])]);
   const first = el.timeline.firstElementChild;
   const last = el.timeline.lastElementChild;
@@ -211,7 +254,7 @@ export function syncReplyTools() {
     const compare = all.length >= 2;
     const existing = card.querySelector('.reply-tools');
     if (!candidates.length && !compare) continue;
-    const key = JSON.stringify([scope, epoch, question, all.map(m => m.id)]);
+    const key = JSON.stringify([scope, epoch, state.comparisonPlugins, question, all.map(m => m.id)]);
     let bar = existing;
     if (!bar || bar.dataset.group !== key) {
       bar = node('div', '', 'reply-tools');

@@ -1,5 +1,5 @@
 import { Context, type Fiber } from '@deepseek-ai/cordis';
-import { defaultProvider, present, type Counts, type Middleware, type Provider, type View } from './comparison.js';
+import { defaultProvider, present, type Counts, type Middleware, type Provider, type View } from './comparison.ts';
 
 export { Context };
 

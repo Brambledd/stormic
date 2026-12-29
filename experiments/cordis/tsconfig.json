@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "noEmit": true,
+    "allowJs": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["./*.ts", "../../tests/cordis-*.unit.test.ts", "../../scripts/cordis-fixture.ts"]
+}

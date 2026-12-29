@@ -127,6 +127,7 @@ export const state = {
   cwd: '',
   isBusy: false,
   backgroundSessions: false,
+  comparisonPlugins: false,
   waitingForWorkspace: false,
   waitingInfo: null,
   workspaceConcurrency: 'shared',

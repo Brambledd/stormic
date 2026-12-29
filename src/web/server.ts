@@ -45,6 +45,7 @@ import { PhoneAccess, phoneHost } from './phone.js';
 import { quotas } from './quotas.js';
 import { PhoneTailnet, type PhoneTailnetController } from './phone-tailnet.js';
 import { RoomPhone } from './room-phone.js';
+import { comparisonPluginsEnabled, comparisonPresentation, isComparisonMode } from './comparison-plugins.js';
 
 export interface WebServerOptions {
   readonly config: BrainstormConfig;
@@ -1659,6 +1660,21 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         return;
       }
 
+      if (method === 'POST' && pathname === '/api/compare-replies/view') {
+        if (!comparisonPluginsEnabled(remote)) throw new RequestError(404, '对比插件未启用。');
+        const { sessionId, comparisonMode, consensus, divergences } = await readBody();
+        if (sessionId !== room.sessionId) throw new RequestError(409, '会话已切换。');
+        if (!isComparisonMode(comparisonMode) ||
+            typeof consensus !== 'number' || !Number.isInteger(consensus) || consensus < 0 || consensus > 4 ||
+            typeof divergences !== 'number' || !Number.isInteger(divergences) || divergences < 0 || divergences > 6) {
+          throw new RequestError(400, '无效的对比展示参数。');
+        }
+        const display = await comparisonPresentation(runtime.id + '/' + room.sessionId, comparisonMode, consensus, divergences);
+        checkRoom();
+        sendJson(res, 200, { ok: true, ...display });
+        return;
+      }
+
       if (method === 'POST' && (pathname === '/api/reanswer' || pathname === '/api/compare-replies')) {
         const body = await readBody(true);
         requireIdleRoom();
@@ -1678,7 +1694,14 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           if (room.isBusy) runtime.track(room, pendingComparison, () => { /* Errors go to the HTTP caller. */ });
           const comparison = await pendingComparison;
           checkRoom();
-          sendJson(res, 200, { ok: true, comparison });
+          if (!comparison.fallbackMarkdown && comparisonPluginsEnabled(remote) && isComparisonMode(body.comparisonMode)) {
+            const display = await comparisonPresentation(runtime.id + '/' + room.sessionId, body.comparisonMode,
+              comparison.consensus.length, comparison.divergences.length);
+            checkRoom();
+            sendJson(res, 200, { ok: true, comparison, ...display });
+          } else {
+            sendJson(res, 200, { ok: true, comparison });
+          }
         }
         return;
       }

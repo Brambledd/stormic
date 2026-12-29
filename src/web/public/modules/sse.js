@@ -99,6 +99,7 @@ export function applyStateSync(snapshot, patch = false) {
     }
   }
   state.backgroundSessions = !!snapshot.backgroundSessions;
+  state.comparisonPlugins = snapshot.capabilities?.comparisonPlugins === true;
   state.git.supported = Boolean(snapshot.capabilities?.git);
   state.waitingForWorkspace = !!snapshot.waitingForWorkspace;
   state.waitingInfo = snapshot.waitingInfo || null;
