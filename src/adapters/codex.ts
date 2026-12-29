@@ -68,7 +68,8 @@ export function parseCodexNdjsonEvent(raw: unknown, state: CodexParseState): Age
       state.usage = {
         inputTokens: input,
         outputTokens: output,
-        ...(cached > 0 ? { cachedInputTokens: cached } : {}),
+        cacheAccounting: 'included',
+        ...(typeof u.cached_input_tokens === 'number' ? { cachedInputTokens: cached } : {}),
         totalTokens: input + output,
         cumulative: true,
       };

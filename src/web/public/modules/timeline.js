@@ -1,3 +1,4 @@
+import { systemText, fileCount, isEnglish, t } from './i18n.js';
 import { syncReplyTools } from './reply-tools.js';
 import { prepareDirectedQuote } from './composer.js';
 import { renderMessageImages } from './images.js';
@@ -10,7 +11,7 @@ import { openLineageMap, updateLineageTopbarBadge } from './lineage-map.js';
 import { registerFileReferences, resetFilePreview } from './file-preview.js';
 import { minimap } from './minimap.js';
 import { scrollController } from './scroll-controller.js';
-import {
+import { phaseDetail, refreshTelemetry, verifierName, verificationSummary,
   apiFetch,
   copyToClipboard,
   confirmImpact,
@@ -22,6 +23,7 @@ import {
   formatTokenCount,
   getNodeColor,
   getRoomAgents,
+  roomContextPressure,
   isAgentInRoom,
   PERM_META,
   state,
@@ -49,6 +51,7 @@ let lastConcurrencyStripKey = '';
 
 function formatDurationCompact(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
+  if (isEnglish()) return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
   if (sec < 60) return `${sec} 秒`;
   const min = Math.floor(sec / 60);
   const rem = sec % 60;
@@ -92,6 +95,7 @@ export function renderConcurrencyStrip() {
   }
 
   const stripKey = JSON.stringify({
+    lang: document.documentElement.lang,
     waiting,
     blockerSessionId: wInfo?.blockerSessionId || '',
     blockerAgentName: wInfo?.blockerAgentName || '',
@@ -114,21 +118,21 @@ export function renderConcurrencyStrip() {
 
   const parts = [];
   if (waiting) {
-    const blockerLabel = wInfo?.blockerAgentName || '其他讨论室';
+    const blockerLabel = wInfo?.blockerAgentName || t('其他讨论室');
     const sinceTs = Number(wInfo?.queuedAt || 0);
     const elapsedHtml = sinceTs > 0
-      ? ` · 已等待 <span data-since-ts="${sinceTs}">${formatDurationCompact(Date.now() - sinceTs)}</span>`
+      ? ` · ${t('已等待')} <span data-since-ts="${sinceTs}">${formatDurationCompact(Date.now() - sinceTs)}</span>`
       : '';
     const jumpBtn =
       wInfo?.blockerSessionId && wInfo.blockerSessionId !== state.sessionId
-        ? `<button type="button" class="btn-util-act" data-conc-jump="${escapeAttr(wInfo.blockerSessionId)}">查看持锁室</button>`
+        ? `<button type="button" class="btn-util-act" data-conc-jump="${escapeAttr(wInfo.blockerSessionId)}">${t('查看持锁室')}</button>`
         : '';
     parts.push(`
       <div class="conc-row conc-row-waiting">
-        <span class="conc-msg">⏳ 等待 <strong>${escapeAttr(blockerLabel)}</strong>${wInfo?.blockerSessionTitle ? `（${escapeAttr(wInfo.blockerSessionTitle)}）` : ''} 释放写锁${elapsedHtml}</span>
+        <span class="conc-msg">⏳ ${isEnglish() ? 'Waiting for' : '等待'} <strong>${escapeAttr(blockerLabel)}</strong>${wInfo?.blockerSessionTitle ? `（${escapeAttr(wInfo.blockerSessionTitle)}）` : ''} ${t('释放写锁')}${elapsedHtml}</span>
         <div class="conc-actions">
           ${jumpBtn}
-          <button type="button" class="btn-util-act" data-conc-cancel-wait="1">取消等待</button>
+          <button type="button" class="btn-util-act" data-conc-cancel-wait="1">${t('取消等待')}</button>
         </div>
       </div>
     `);
@@ -144,17 +148,17 @@ export function renderConcurrencyStrip() {
     }
     const expanded = Boolean(state.concurrencyExpanded);
     const listHtml = expanded
-      ? `<div class="conc-peer-list" role="region" aria-label="同目录并行讨论室">
+      ? `<div class="conc-peer-list" role="region" aria-label="${t('同目录并行讨论室')}">
           ${[...distinctRooms.entries()]
             .map(([sid, writers]) => {
-              const title = writers[0]?.sessionTitle || `讨论室 ${sid.slice(-6)}`;
+              const title = writers[0]?.sessionTitle || `${t('讨论室')} ${sid.slice(-6)}`;
               const agentsLabel = writers.map((w) => w.agentName).join('、');
               const sinceTs = writers[0]?.startedAt || 0;
               return `
                 <div class="conc-peer-item">
                   <span class="conc-peer-title">${escapeAttr(title)}</span>
                   <span class="conc-peer-meta">${escapeAttr(agentsLabel)}${sinceTs ? ` · <span data-since-ts="${sinceTs}">${formatDurationCompact(Date.now() - sinceTs)}</span>` : ''}</span>
-                  <button type="button" class="btn-util-act" data-conc-jump="${escapeAttr(sid)}">前往</button>
+                  <button type="button" class="btn-util-act" data-conc-jump="${escapeAttr(sid)}">${t('前往')}</button>
                 </div>
               `;
             })
@@ -163,9 +167,9 @@ export function renderConcurrencyStrip() {
       : '';
     parts.push(`
       <div class="conc-row conc-row-peers">
-        <span class="conc-msg">同目录另有 <strong>${distinctRooms.size}</strong> 室可写</span>
+        <span class="conc-msg">${t('同目录另有')} <strong>${distinctRooms.size}</strong>${isEnglish() ? '' : ' 室可写'}</span>
         <div class="conc-actions">
-          <button type="button" class="btn-util-act" data-conc-toggle="1" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? '收起列表 ▴' : '查看并行室 ▾'}</button>
+          <button type="button" class="btn-util-act" data-conc-toggle="1" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? t('收起列表 ▴') : t('查看并行室 ▾')}</button>
         </div>
       </div>
       ${listHtml}
@@ -254,11 +258,11 @@ export function initTimeline(callbacks) {
 
 export function renderHeaderAndConsole() {
   if (!state.config) return;
-  el.btnSessionTitle.textContent = state.sessionTitle || '新讨论室';
+  el.btnSessionTitle.textContent = state.sessionTitle && state.sessionTitle !== '新讨论室' ? state.sessionTitle : t('新讨论室');
   if (el.btnCopySessionId) {
     if (state.sessionId) {
       el.btnCopySessionId.textContent = `#${state.sessionId.slice(-6)}`;
-      el.btnCopySessionId.title = `点击复制完整 Session ID: ${state.sessionId}`;
+      el.btnCopySessionId.title = `${t('点击复制完整 Session ID')}: ${state.sessionId}`;
       el.btnCopySessionId.classList.remove('hidden');
     } else {
       el.btnCopySessionId.classList.add('hidden');
@@ -268,29 +272,29 @@ export function renderHeaderAndConsole() {
 
   const busy = state.isBusy || state.activeTurns.size > 0;
   if (state.executionRootId !== 'primary' && state.executionAvailable === false) {
-    el.stateLabel.textContent = '工作树不可用 · 只读历史';
+    el.stateLabel.textContent = t('工作树不可用 · 只读历史');
   } else if (state.activeProtocol === 'goal') {
     const r = state.goal?.activeGoal?.round || 1;
-    el.stateLabel.textContent = `自主推进 · 第 ${r} 轮`;
+    el.stateLabel.textContent = isEnglish() ? `Autonomous · Round ${r}` : `自主推进 · 第 ${r} ${t('轮')}`;
   } else if (state.workflowProgress?.steps.some(s => s.status === 'approval')) {
-    el.stateLabel.textContent = state.activeTurns.size ? '运行中 · 待审批' : '等待人工审批';
+    el.stateLabel.textContent = state.activeTurns.size ? t('运行中 · 待审批') : t('等待人工审批');
   } else if (state.waitingForWorkspace) {
     const blocker = state.waitingInfo?.blockerAgentName;
     const queuedAt = Number(state.waitingInfo?.queuedAt || 0);
     const elapsed = queuedAt > 0 ? ` · ${formatDurationCompact(Date.now() - queuedAt)}` : '';
-    el.stateLabel.textContent = blocker ? `等待 ${blocker} 释放写锁${elapsed}` : '等待工作区写入';
+    el.stateLabel.textContent = blocker ? `${isEnglish() ? 'Waiting for' : '等待'} ${blocker} ${t('释放写锁')}${elapsed}` : t('等待工作区写入');
   } else {
     el.stateLabel.textContent = busy
       ? state.activeTurns.size > 1
-        ? `并行 ×${state.activeTurns.size}`
-        : '思考中'
-      : '就绪';
+        ? `${isEnglish() ? 'Parallel' : '并行'} ×${state.activeTurns.size}`
+        : t('思考中')
+      : t('就绪');
   }
 
   const tok = state.totalTokens || 0;
   el.tokenLabel.textContent = formatTokenCount(tok);
   if (el.btnTokenBreakdown) {
-    el.btnTokenBreakdown.title = `本会话累计 ${tok.toLocaleString()} tokens（点击展开各模型消耗明细）`;
+    el.btnTokenBreakdown.title = isEnglish() ? `${tok.toLocaleString()} tokens · Usage by model` : `本会话累计 ${tok.toLocaleString()} tokens（点击展开各模型消耗明细）`;
   }
   if (state.tokenPopoverOpen) {
     renderTokenPopover();
@@ -298,7 +302,7 @@ export function renderHeaderAndConsole() {
 
   const permMode = state.config.permissionMode || (state.config.allowEdit ? 'edit' : 'read-only');
   const pMeta = PERM_META[permMode] || PERM_META['read-only'];
-  el.permTriggerLabel.textContent = pMeta.label;
+  el.permTriggerLabel.textContent = t(pMeta.label);
   el.btnPermTrigger.className = `foot-btn ${pMeta.cls}`.trim();
 
   const hasBrief = Boolean(state.pinnedBrief && state.pinnedBrief.trim());
@@ -336,18 +340,18 @@ export function renderEmptyState() {
     const needsSetup = !agents.some((agent) => agent.enabled);
     el.timeline.innerHTML = `
       <div class="empty-brief">
-        <h1 class="brief-title">当前讨论室暂无智能体</h1>
-        <p class="brief-desc">${needsSetup ? '添加一个本地 CLI 智能体即可开始讨论。' : '从全局智能体库勾选至少 1 位成员即可开始讨论'}</p>
+        <h1 class="brief-title">${t('当前讨论室暂无智能体')}</h1>
+        <p class="brief-desc">${needsSetup ? t('添加一个本地 CLI 智能体即可开始讨论。') : t('从全局智能体库勾选至少 1 位成员即可开始讨论')}</p>
         <div class="starter-grid">
           ${needsSetup ? `<button type="button" class="starter-card" data-starter="connect">
             ${modeArt('rt')}
-            <span class="starter-label">添加智能体</span>
-            <span class="starter-sample">选择本机已安装的命令行工具</span>
+            <span class="starter-label">${t('添加智能体')}</span>
+            <span class="starter-sample">${t('选择本机已安装的命令行工具')}</span>
           </button>` : ''}
           ${agents.length ? `<button type="button" class="starter-card" data-starter="pick-members">
             ${modeArt('pass')}
-            <span class="starter-label">选择讨论成员</span>
-            <span class="starter-sample">勾选已配置的智能体</span>
+            <span class="starter-label">${t('选择讨论成员')}</span>
+            <span class="starter-sample">${t('勾选已配置的智能体')}</span>
           </button>` : ''}
         </div>
       </div>
@@ -363,29 +367,33 @@ export function renderEmptyState() {
 
   const firstHandle = enabled[0] ? resolveAgentHandle(enabled[0].id) : '@all';
   const secondHandle = enabled[1] ? resolveAgentHandle(enabled[1].id) : '';
-  const passTemplate = secondHandle
-    ? `${firstHandle} 请分析本项目的核心瓶颈，并在行首 ${secondHandle} 请队友挑刺补充`
-    : `${firstHandle} 请分析本项目的核心瓶颈并给出建议`;
+  const passTemplate = isEnglish()
+    ? (secondHandle
+      ? `${firstHandle} Identify the main bottleneck in this project. Ask ${secondHandle} at the start of a new line to review your proposal.`
+      : `${firstHandle} Identify the main bottleneck in this project and suggest improvements.`)
+    : secondHandle
+      ? `${firstHandle} 请分析本项目的核心瓶颈，并在行首 ${secondHandle} 请队友挑刺补充`
+      : `${firstHandle} 请分析本项目的核心瓶颈并给出建议`;
 
   el.timeline.innerHTML = `
     <div class="empty-brief">
-      <h1 class="brief-title">今天想讨论什么？</h1>
-      <p class="brief-desc">直接输入一个想法，或选择一种讨论方式</p>
+      <h1 class="brief-title">${t('今天想讨论什么？')}</h1>
+      <p class="brief-desc">${t('直接输入一个想法，或选择一种讨论方式')}</p>
       <div class="starter-grid">
         <button type="button" class="starter-card" data-starter="pass">
           ${modeArt('pass')}
-          <span class="starter-label">${secondHandle ? '接力讨论' : '自由讨论'}</span>
-          <span class="starter-sample">${secondHandle ? '一位提案，另一位补充或反驳' : '从一个问题开始，深入分析'}</span>
+          <span class="starter-label">${secondHandle ? t('接力讨论') : t('自由讨论')}</span>
+          <span class="starter-sample">${secondHandle ? t('一位提案，另一位补充或反驳') : t('从一个问题开始，深入分析')}</span>
         </button>
         <button type="button" class="starter-card" data-starter="rt">
           ${modeArt('rt')}
-          <span class="starter-label">圆桌脑暴</span>
-          <span class="starter-sample">${secondHandle ? '独立思考，交叉质询，汇总观点' : '需至少 2 位成员，可随时编辑加入'}</span>
+          <span class="starter-label">${t('圆桌脑暴')}</span>
+          <span class="starter-sample">${secondHandle ? t('独立思考，交叉质询，汇总观点') : t('需至少 2 位成员，可随时编辑加入')}</span>
         </button>
         <button type="button" class="starter-card" data-starter="vote">
           ${modeArt('vote')}
-          <span class="starter-label">独立投票</span>
-          <span class="starter-sample">各自论证选项，自动统计票数</span>
+          <span class="starter-label">${t('独立投票')}</span>
+          <span class="starter-sample">${t('各自论证选项，自动统计票数')}</span>
         </button>
       </div>
     </div>
@@ -411,18 +419,18 @@ export async function triggerCheckpointRollback(turnId) {
     (m.meta.turnId === turnId || m.meta.workspaceChanges.checkpointId === turnId));
   const changes = message?.meta.workspaceChanges;
   const files = [
-    ...(changes?.added || []).map(path => '删除新增文件  ' + path),
-    ...(changes?.modified || []).map(path => '还原修改  ' + path),
-    ...(changes?.deleted || []).map(path => '恢复已删文件  ' + path),
+    ...(changes?.added || []).map(path => t('删除新增文件  ') + path),
+    ...(changes?.modified || []).map(path => t('还原修改  ') + path),
+    ...(changes?.deleted || []).map(path => t('恢复已删文件  ') + path),
   ];
   const details = [
-    state.sessionTitle + ' · 回合 ' + turnId,
+    state.sessionTitle + t(' · 回合 ') + turnId,
     state.worktree?.branch || state.cwd,
-    '将改写磁盘文件。回滚前会自动创建保护快照。',
+    t('将改写磁盘文件。回滚前会自动创建保护快照。'),
     ...files,
   ];
-  if (!files.length || files.length < changes?.changedFiles) details.push('文件清单不完整，请先核对本回合差异。');
-  if (!await confirmImpact('回滚此回合的改动？', details.join('\n'), '执行回滚')) return;
+  if (!files.length || files.length < changes?.changedFiles) details.push(t('文件清单不完整，请先核对本回合差异。'));
+  if (!await confirmImpact(t('回滚此回合的改动？'), details.join('\n'), t('执行回滚'))) return;
   try {
     await apiFetch(`/api/checkpoints/${encodeURIComponent(turnId)}/rollback`, {
       method: 'POST',
@@ -435,7 +443,7 @@ export async function triggerCheckpointRollback(turnId) {
     if (isFileConflict) {
       if (scope !== scopeKey() || epoch !== state.epoch) return;
       const conflicts = (err.data?.conflicts || []).join('\n');
-      if (await confirmImpact('强制覆盖当前磁盘改动？', [turnId, err.message, conflicts].join('\n'), '强制回滚')) {
+      if (await confirmImpact(t('强制覆盖当前磁盘改动？'), [turnId, err.message, conflicts].join('\n'), t('强制回滚'))) {
         try {
           await apiFetch(`/api/checkpoints/${encodeURIComponent(turnId)}/rollback`, {
             method: 'POST',
@@ -454,7 +462,7 @@ export async function triggerCheckpointRollback(turnId) {
 function renderDiffPanelHtml(report) {
   const files = report?.files || [];
   if (files.length === 0) {
-    return '<div class="diff-empty">无文本文件差异可展示。</div>';
+    return '<div class="diff-empty">' + t('无文本文件差异可展示。') + '</div>';
   }
   return files
     .map((f) => {
@@ -493,7 +501,7 @@ function buildVerifyCardElement(msg) {
   card.dataset.msgId = msg.id;
   card.dataset.senderId = 'system';
 
-  const statusTag = report.timedOut ? 'TIMEOUT' : report.ok ? (hadConcurrent ? 'PASS (并发)' : 'PASS') : 'FAIL';
+  const statusTag = report.timedOut ? 'TIMEOUT' : report.ok ? (hadConcurrent ? t('PASS (并发)') : 'PASS') : 'FAIL';
   const durationLabel = typeof report.durationMs === 'number' ? `${(report.durationMs / 1000).toFixed(2)}s` : '';
   const exitLabel = report.exitCode === null || report.exitCode === undefined ? '' : `exit ${report.exitCode}`;
   const metaParts = [durationLabel, exitLabel, `#${String(msg.seq).padStart(3, '0')}`].filter(Boolean).join(' · ');
@@ -524,10 +532,10 @@ function buildVerifyCardElement(msg) {
   const fixHandle = fixAgent?.aliases?.[0] || (fixAgent ? `@${fixAgent.id}` : '');
   const fixBtnHtml =
     !report.ok && fixAgent
-      ? `<button type="button" class="btn-util-act verify-fix-btn">让 ${escapeAttr(fixAgent.name)} 修复报错</button>`
+      ? `<button type="button" class="btn-util-act verify-fix-btn">${t('让')} ${escapeAttr(fixAgent.name)} ${t('修复报错')}</button>`
       : '';
   const rollbackBtnHtml = canRollback
-    ? `<button type="button" class="btn-util-act verify-rollback-btn" title="回滚该回合的工作区改动">↩ 回滚刚才修改</button>`
+    ? `<button type="button" class="btn-util-act verify-rollback-btn" title="${t('回滚该回合的工作区改动')}">${t('↩ 回滚刚才修改')}</button>`
     : '';
 
   const excerptText = report.outputExcerpt || '';
@@ -537,25 +545,25 @@ function buildVerifyCardElement(msg) {
     <div class="verify-head">
       <div class="verify-head-left">
         <span class="verify-status-pill">${statusTag}</span>
-        <span class="verify-title">${escapeAttr(report.name || '客观验证')}</span>
+        <span class="verify-title">${escapeAttr(verifierName(report) || t('客观验证'))}</span>
         <code class="verify-cmd">${escapeAttr(report.command || '')}</code>
-        ${hadConcurrent ? '<span class="verify-concurrent-badge" title="验证期间工作目录存在其他并行可写任务，结果仅供参考">验证时目录有并行任务</span>' : ''}
-        <span class="verify-stale-badge ${report.stale ? '' : 'hidden'}" data-verify-stale="1" title="${escapeAttr(report.staleReason || '后续发生了工作区改动')}">STALE · 已过期</span>
+        ${hadConcurrent ? '<span class="verify-concurrent-badge" title="' + t('验证期间工作目录存在其他并行可写任务，结果仅供参考') + '">' + t('验证时目录有并行任务') + '</span>' : ''}
+        <span class="verify-stale-badge ${report.stale ? '' : 'hidden'}" data-verify-stale="1" title="${escapeAttr(systemText(report.staleReason) || t('后续发生了工作区改动'))}">${t('STALE · 已过期')}</span>
       </div>
       <div class="verify-meta">${escapeAttr(metaParts)}</div>
     </div>
-    <div class="verify-summary">${escapeAttr(report.summary || '')}</div>
+    <div class="verify-summary">${escapeAttr(verificationSummary(report.summary))}</div>
     ${renderEvidence(report.evidence)}
     ${
       excerptText
         ? `<details class="verify-details" ${detailsOpen}>
-            <summary>查看验证输出日志（${excerptText.length} chars）</summary>
+            <summary>${t('查看验证输出日志（')}${excerptText.length} chars）</summary>
             <pre class="verify-output">${escapeAttr(excerptText)}</pre>
           </details>`
         : ''
     }
     <div class="verify-actions">
-      <button type="button" class="btn-util-act verify-rerun-btn">重新验证</button>
+      <button type="button" class="btn-util-act verify-rerun-btn">${t('重新验证')}</button>
       ${fixBtnHtml}
       ${rollbackBtnHtml}
     </div>
@@ -578,15 +586,15 @@ function buildVerifyCardElement(msg) {
         const added = await hooks.ensureAgentInRoom(fixAgent.id);
         if (!added) return;
       }
-      const tail = (excerptText || report.summary || '').slice(-260).replace(/\s+/g, ' ').trim();
+      const tail = (excerptText || verificationSummary(report.summary)).slice(-260).replace(/\s+/g, ' ').trim();
       if (!hooks.setComposerQuote({
         seq: msg.seq,
         senderId: 'system',
-        senderName: `Verifier (${report.name})`,
+        senderName: `Verifier (${verifierName(report)})`,
         color: '#aa4746',
-        excerpt: tail || report.summary || '验证失败',
+        excerpt: tail || report.summary || t('验证失败'),
       })) return;
-      hooks.insertIntoComposer(`${fixHandle} 请根据以上客观验证失败信息定位原因并修复：`);
+      hooks.insertIntoComposer(`${fixHandle} ${t('请根据以上客观验证失败信息定位原因并修复：')}`);
     });
   }
 
@@ -607,18 +615,27 @@ export function markVerifyCardsStale(messageIds, reason) {
     const badge = card.querySelector('[data-verify-stale]');
     if (badge) {
       badge.classList.remove('hidden');
-      if (reason) badge.title = reason;
+      if (reason) badge.title = systemText(reason);
     }
   });
 }
 
+function phaseLabel(phase) {
+  if (!isEnglish() || !phase) return phase;
+  if (/^里程碑压缩草稿 \d+\/\d+$/.test(phase)) return phase.replace('里程碑压缩草稿', 'Compaction draft');
+  const match = /^阶段([123])·(独立思考|交叉质询|扇入综合|吸收补充纸条)(#\d+)?( \[严格\])?$/.exec(phase);
+  if (!match) return t(phase);
+  return `Stage ${match[1]} · ${t(match[2])}${match[3] || ''}${match[4] ? ' [Strict]' : ''}`;
+}
+
 function getMilestonePhaseBanner(phase) {
   if (!phase) return null;
-  if (phase === 'roundtable:topic') return '圆桌脑暴开始 · 三阶段协同';
-  if (phase.startsWith('阶段1·')) return '阶段 1/3：独立盲发思考（互不可见，防锚定）';
+  if (phase === 'roundtable:topic') return t('圆桌脑暴开始 · 三阶段协同');
+  if (phase.startsWith('阶段1·')) return t('阶段 1/3：独立盲发思考（互不可见，防锚定）');
+  if (isEnglish() && /^阶段[23]·/.test(phase)) return phaseLabel(phase);
   if (phase.startsWith('阶段2·')) return `阶段 2/3：${phase.replace(/^阶段2·/, '')}`;
   if (phase.startsWith('阶段3·')) return `阶段 3/3：${phase.replace(/^阶段3·/, '')}`;
-  if (phase === 'vote:call') return '独立投票表决 · 并行论证';
+  if (phase === 'vote:call') return t('独立投票表决 · 并行论证');
   return null;
 }
 
@@ -645,13 +662,13 @@ function buildVoteCardElement(result, msgSeq = null) {
         .map(([name]) => name);
       const pctLabel =
         overallPct !== null && failedVoters.length + invalidVoters.length > 0
-          ? `${count} 票 (有效 ${pct}% · 全体 ${overallPct}%)`
-          : `${count} 票 (${pct}%)`;
+          ? `${count} ${t('票 (有效')} ${pct}${t('% · 全体')} ${overallPct}%)`
+          : `${count} ${t('票 (')}${pct}%)`;
       return `
         <div class="vote-row">
           <div class="vote-row-top"><span>${escapeAttr(opt)}</span><span>${pctLabel}</span></div>
           <div class="vote-track"><div class="vote-fill" style="width:${pct}%"></div></div>
-          <div class="vote-voters">${voters.length ? `投票者：${escapeAttr(voters.join(', '))}` : '暂无票'}</div>
+          <div class="vote-voters">${voters.length ? `${t('投票者：')}${escapeAttr(voters.join(', '))}` : t('暂无票')}</div>
         </div>
       `;
     })
@@ -659,20 +676,140 @@ function buildVoteCardElement(result, msgSeq = null) {
 
   const metaParts = [];
   if (totalParticipants !== undefined) {
-    metaParts.push(`参与 ${totalParticipants} · 有效投票 ${validTotal} · 失败 ${failedVoters.length}`);
+    metaParts.push(`${t('参与')} ${totalParticipants} ${t('· 有效投票')} ${validTotal} ${t('· 失败')} ${failedVoters.length}`);
   } else {
-    metaParts.push(`有效投票 ${validTotal}`);
+    metaParts.push(`${t('有效投票')} ${validTotal}`);
   }
   if (invalidVoters.length > 0) {
-    metaParts.push(`未解析: ${invalidVoters.join(', ')}`);
+    metaParts.push(`${t('未解析:')} ${invalidVoters.join(', ')}`);
   }
   if (failedVoters.length > 0) {
-    metaParts.push(`缺席: ${failedVoters.map((f) => f.displayName || f.agentName).join(', ')}`);
+    metaParts.push(`${t('缺席:')} ${failedVoters.map((f) => f.displayName || f.agentName).join(', ')}`);
   }
   const metaHtml = metaParts.length > 0 ? `<div class="vote-voters">${escapeAttr(metaParts.join(' | '))}</div>` : '';
 
   card.innerHTML = `<div class="vote-title">BALLOT TALLY // ${escapeAttr(result.question)}</div>${rowsHtml}${metaHtml}`;
   return card;
+}
+
+function workflowLabel(msg) {
+  return msg.phase === 'workflow:call' ? (isEnglish() ? 'Started · ' : '启动 · ') + msg.meta?.workflowName
+    : msg.phase === 'workflow:approval' ? t('人工审批')
+    : msg.phase === 'workflow:decision' ? t('审批结果')
+    : msg.phase === 'workflow:round' ? t('轮次评价')
+    : msg.phase === 'workflow:end' ? (isEnglish() ? 'Ended · ' : '结束 · ') + msg.meta?.workflowName
+    : msg.phase === 'goal:start' ? t('自主推进 · 启动')
+    : msg.phase === 'goal:resume' ? t('自主推进 · 续跑')
+    : msg.phase === 'goal:paused' ? t('自主推进 · 暂停')
+    : msg.phase === 'goal:end' ? t('自主推进 · 结束')
+    : msg.phase === 'goal:supervisor' ? t('监督者插话')
+    : msg.phase === 'goal:receipt' ? t('外部回执')
+    : msg.phase === 'goal:experiment' ? t('实验晋级')
+    : msg.phase?.startsWith('goal:round-') ? isEnglish() ? `Autonomous · Round ${msg.meta?.goalRound || ''} plan` : `自主推进 · 第 ${msg.meta?.goalRound || ''} 轮规划`
+    : msg.phase === 'goal:pre-mortem' ? t('实验前审')
+    : msg.phase === 'goal:lead-repair' ? t('自主推进 · 补正指令')
+    : msg.phase?.startsWith('goal:task-') ? `${t('自主任务')} · ${msg.meta?.goalTaskId || ''}` : '';
+}
+
+function quoteLabel(quote) {
+  const sequence = quote.seq != null ? ' #' + String(quote.seq).padStart(3, '0') : '';
+  const kind = quote.kind === 'selection' ? t(' · 用户摘录') : quote.kind === 'receipt' ? t(' · 跨室回执') : '';
+  return '↩ ' + t('引用') + (quote.senderName ? ' ' + quote.senderName : '') + sequence + kind +
+    (quote.truncated ? ' · ' + t('已按预算截断') : '');
+}
+
+function messagePassLabel(msg) {
+  return ['failed', 'canceled'].includes(msg.meta?.status) ? t('拖动或点击选择信箱转发') :
+    msg.role === 'user' ? t('拖到其他讨论室引用，点击选择引用或信箱转发') : t('拖到输入框或其他讨论室引用，点击选择更多操作');
+}
+
+function turnDetails(msg) {
+  const durationMs = msg.meta?.durationMs;
+  const usage = msg.meta?.usage;
+  const diag = msg.meta?.diagnostics;
+  const telemParts = [];
+  if (diag?.timing?.firstActivityMs != null) {
+    telemParts.push(`${t('首次活动')} ${(diag.timing.firstActivityMs / 1000).toFixed(1)}s`);
+  } else if (typeof diag?.ttftMs === 'number') telemParts.push(`TTFT ${(diag.ttftMs / 1000).toFixed(2)}s`);
+  if (typeof durationMs === 'number') telemParts.push(`${t('耗时')} ${(durationMs / 1000).toFixed(1)}s`);
+  if (usage?.totalTokens) {
+    const reported = usage.totalTokens >= 1000 ? `${(usage.totalTokens / 1000).toFixed(1)}k tok` : `${usage.totalTokens} tok`;
+    const agy = msg.meta?.adapter === 'agy' || (!msg.meta?.adapter && /(?:^|[\\/])agy(?:\.exe|\.cmd|\.bat|\.ps1)?$/i.test(diag?.command || ''));
+    telemParts.push(agy ? `${t('上报 Token')} ${usage.totalTokens.toLocaleString()}` : reported);
+  }
+  const summary = diag?.promptSummary;
+  const sample = summary?.windowSample;
+  const details = [];
+  if (summary) {
+    const { usedTokens: used, windowTokens: limit } = sample || {};
+    if (Number.isSafeInteger(used) && Number.isSafeInteger(limit) && used > 0 && used <= limit) {
+      const percent = Math.floor(100 * used / limit);
+      details.push(`${t('本轮末次请求占用')} ${used} / ${limit} tokens`);
+      if (percent >= 75) telemParts.push(`${t('窗口')} ${percent}%`);
+      if (summary.autoHandoffEligible) details.push(t('下次普通发言时将复核窗口占用，按需自动交接'));
+      else if (percent >= 85 && msg.meta.sessionSlot === 'primary') details.push(t('可用 /handoff @成员 本轮任务 进行单成员交接'));
+    } else if (summary.contextMode !== 'structured-http') {
+      details.push(t('原生窗口占用未知'));
+    }
+    if (summary.handoff) telemParts.push(summary.handoff === 'manual' ? t('手动交接') : t('自动交接'));
+    const attempts = diag.promptAttempts?.length ? diag.promptAttempts : [summary];
+    const labels = isEnglish() ? {
+      completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled', unknown: 'Unknown',
+      no_query: 'No query', no_match: 'No match', source: 'Source unavailable',
+      budget: 'Budget limit', error: 'Read error', changed: 'Revision changed',
+    } : {
+      completed: '调用完成', failed: '调用失败', cancelled: '已取消', unknown: '结果未知',
+      no_query: '无查询', no_match: '无匹配', source: '来源不可用',
+      budget: '预算裁剪', error: '读取异常', changed: '版本变化',
+    };
+    const rows = [];
+    attempts.forEach((attempt, index) => {
+      if (!attempt.memoryQuerySource && !attempt.memoryHits?.length && attempt.memoryStatus) return;
+      const status = attempt.memoryStatus ? labels[attempt.memoryStatus] || labels.unknown :
+        (isEnglish() ? 'Unrecorded' : '未记录');
+      const refs = attempt.memoryHits?.map(hit => hit.id.slice(0, 8) + ' v' + hit.revision + ' · ' + hit.match);
+      const phase = attempt.memoryQuerySource === 'goal'
+        ? (msg.meta.goalRound === 1 ? (isEnglish() ? 'Initial plan' : '首次规划') : (isEnglish() ? 'Replan' : '再规划'))
+        : '';
+      const dynamic = attempt.memoryHits?.filter(hit => !hit.pinned).length;
+      const count = dynamic ? (isEnglish() ? dynamic + ' dynamic references' : '动态引用 ' + dynamic + ' 条') : '';
+      rows.push([(isEnglish() ? 'Memory attempt ' : '记忆请求 #') + (index + 1), phase, count, status,
+        labels[attempt.memoryReason], refs?.join(', ')].filter(Boolean).join(' · '));
+    });
+    if (rows.length) details.push(rows.join('\n'));
+    if (summary.memoryHits?.length && summary.memoryStatus === 'completed') {
+      telemParts.push(isEnglish() ? 'Memories: ' + summary.memoryHits.length : '记忆 ' + summary.memoryHits.length + ' 条');
+    }
+    if (Number.isSafeInteger(summary.recalledMessages) && summary.recalledMessages > 0) {
+      details.push(isEnglish() ? `Recalled messages: ${summary.recalledMessages}` : `本轮补读 ${summary.recalledMessages} 条历史记录`);
+    }
+    details.push(isEnglish() ? `Omitted: ${summary.droppedMessages} · Truncated: ${summary.truncatedMessages}` : `本轮省略 ${summary.droppedMessages} 条，截断 ${summary.truncatedMessages} 条`);
+  }
+  return [...telemParts, ...details].join(' · ');
+}
+
+function processSummary(proc) {
+  const summaryBits = [];
+  if (proc.thinking) summaryBits.push(`${proc.thinking.length} ${t('字')}`);
+  if (proc.thinkingTokens) summaryBits.push(`${proc.thinkingTokens} thinking tok`);
+  if (proc.steps && proc.steps.length > 0) {
+    const names = [...new Set(proc.steps.map((s) => s.name))].slice(0, 4).join(', ');
+    summaryBits.push(`${proc.steps.length} ${t('次工具调用')} (${names})`);
+  }
+  return summaryBits.join(' · ');
+}
+
+function deltaTitle(changes) {
+  const { added = [], modified = [], deleted = [] } = changes;
+  return isEnglish()
+    ? `View snapshot (${added.length} added / ${modified.length} modified / ${deleted.length} deleted)`
+    : `查看本轮文件改动快照（新增 ${added.length} / 修改 ${modified.length} / 删除 ${deleted.length}）`;
+}
+
+function deltaSummary({ changedFiles, estimated }) {
+  return isEnglish()
+    ? `Turn changes · ${fileCount(changedFiles)}${estimated ? ' (estimated lines)' : ''}`
+    : `本轮改动 · ${changedFiles} ${t('个文件')}${estimated ? '（行数估算）' : ''}`;
 }
 
 function appendMessageCard(msg, scroll = true, retained) {
@@ -754,34 +891,18 @@ function appendMessageCard(msg, scroll = true, retained) {
       : turnStatus === 'canceled'
         ? '<span class="msg-badge badge-cancel">CANCELED</span>'
         : '';
-  const workflowLabel = msg.phase === 'workflow:call' ? '启动 · ' + msg.meta?.workflowName
-    : msg.phase === 'workflow:approval' ? '人工审批'
-    : msg.phase === 'workflow:decision' ? '审批结果'
-    : msg.phase === 'workflow:round' ? '轮次评价'
-    : msg.phase === 'workflow:end' ? '结束 · ' + msg.meta?.workflowName
-    : msg.phase === 'goal:start' ? '自主推进 · 启动'
-    : msg.phase === 'goal:resume' ? '自主推进 · 续跑'
-    : msg.phase === 'goal:paused' ? '自主推进 · 暂停'
-    : msg.phase === 'goal:end' ? '自主推进 · 结束'
-    : msg.phase === 'goal:supervisor' ? '监督者插话'
-    : msg.phase === 'goal:receipt' ? '外部回执'
-    : msg.phase === 'goal:experiment' ? '实验晋级'
-    : msg.phase?.startsWith('goal:round-') ? `自主推进 · 第 ${msg.meta?.goalRound || ''} 轮规划`
-    : msg.phase === 'goal:pre-mortem' ? '实验前审'
-    : msg.phase === 'goal:lead-repair' ? '自主推进 · 补正指令'
-    : msg.phase?.startsWith('goal:task-') ? `自主任务 · ${msg.meta?.goalTaskId || ''}` : '';
   const hiddenSeqs = msg.meta?.independentReanswer && Array.isArray(msg.meta.blindToSeqs)
     ? msg.meta.blindToSeqs.filter(Number.isSafeInteger).map(seq => '#' + String(seq).padStart(3, '0')) : [];
   const phaseBadge = hiddenSeqs.length
-    ? `<span class="msg-badge" title="未见 ${hiddenSeqs.join('、')}">独立再答 · 未见 ${hiddenSeqs[0]}${hiddenSeqs.length > 1 ? ' 等' : ''}</span>`
+    ? `<span class="msg-badge" data-hidden-seqs="${hiddenSeqs.join(', ')}"></span>`
     : isAsideMsg
-    ? '<span class="msg-badge badge-aside">旁路协作</span>'
+    ? `<span class="msg-badge badge-aside"></span>`
     : msg.phase
-      ? `<span class="msg-badge">${escapeAttr(workflowLabel || msg.phase)}</span>`
+      ? `<span class="msg-badge" data-phase-label></span>`
       : '';
   const inboxDelivery = msg.meta?.delivery === 'inbox' || msg.meta?.delivery === 'mixed';
   const inboxBadgeHtml = inboxDelivery
-    ? `<span class="msg-badge badge-inbox-pending" data-inbox-badge="1">已投递步间信箱</span>`
+    ? `<span class="msg-badge badge-inbox-pending" data-inbox-badge="1"></span>`
     : '';
   const targetBadge =
     msg.targets && msg.targets.length > 0
@@ -792,97 +913,36 @@ function appendMessageCard(msg, scroll = true, retained) {
   const isUnattributable = Boolean(wsChanges && (wsChanges.attribution === 'shared' || wsChanges.attribution === 'unknown'));
   const hasWorkspaceDelta = Boolean(wsChanges && Number(wsChanges.changedFiles || 0) > 0 && checkpointTurnId && !isUnattributable);
   const deltaCardHtml = hasWorkspaceDelta
-    ? `<div class="turn-delta-group"><button type="button" class="turn-delta-card" data-hover="diff" data-turn-delta="1" title="查看本轮文件改动快照（新增 ${wsChanges.added?.length || 0} / 修改 ${wsChanges.modified?.length || 0} / 删除 ${wsChanges.deleted?.length || 0}）">
+    ? `<div class="turn-delta-group"><button type="button" class="turn-delta-card" data-hover="diff" data-turn-delta="1">
         <svg class="icon" aria-hidden="true"><use href="#i-doc"/></svg>
-        <strong>本轮改动 · ${wsChanges.changedFiles} 个文件${wsChanges.estimated ? '（行数估算）' : ''}</strong>
+        <strong></strong>
         <span class="turn-delta-counts"><span class="git-add">+${wsChanges.insertions || 0}</span><span class="git-del">−${wsChanges.deletions || 0}</span></span>
-        <span class="turn-delta-go">查看差异 ›</span>
+        <span class="turn-delta-go"></span>
       </button>
-      <button type="button" class="hover-act" data-hover="rollback" title="查看回滚影响并确认">回滚…</button></div>`
+      <button type="button" class="hover-act" data-hover="rollback"></button></div>`
     : isUnattributable
       ? `<div class="turn-delta-unattributable" data-turn-unattributable="1">
-          <span class="turn-delta-unattr-text">${escapeAttr(
-            wsChanges.attribution === 'shared'
-              ? '执行期间有其他讨论室可写，无法单独回滚'
-              : '回合未正常收尾，改动归属未确认，无法单独回滚',
-          )}</span>
-          <button type="button" class="btn-util-act" data-open-workspace-git="1">查看工作区变更</button>
+          <span class="turn-delta-unattr-text"></span>
+          <button type="button" class="btn-util-act" data-open-workspace-git="1"></button>
         </div>`
       : '';
 
-  const durationMs = msg.meta?.durationMs;
-  const usage = msg.meta?.usage;
-  const diag = msg.meta?.diagnostics;
-  const telemParts = [];
-  if (diag?.timing?.firstActivityMs != null) {
-    telemParts.push(`首次活动 ${(diag.timing.firstActivityMs / 1000).toFixed(1)}s`);
-  } else if (typeof diag?.ttftMs === 'number') telemParts.push(`TTFT ${(diag.ttftMs / 1000).toFixed(2)}s`);
-  if (typeof durationMs === 'number') telemParts.push(`耗时 ${(durationMs / 1000).toFixed(1)}s`);
-  if (usage?.totalTokens) {
-    telemParts.push(
-      usage.totalTokens >= 1000 ? `${(usage.totalTokens / 1000).toFixed(1)}k tok` : `${usage.totalTokens} tok`,
-    );
-  }
-  const summary = diag?.promptSummary;
-  const sample = summary?.windowSample;
-  const details = [];
-  if (summary) {
-    const { usedTokens: used, windowTokens: limit } = sample || {};
-    if (Number.isSafeInteger(used) && Number.isSafeInteger(limit) && used > 0 && used <= limit) {
-      const percent = Math.floor(100 * used / limit);
-      details.push(`本轮末次请求占用 ${used} / ${limit} tokens`);
-      if (percent >= 75) telemParts.push(`窗口 ${percent}%`);
-      if (summary.autoHandoffEligible) details.push('下次普通发言时将复核窗口占用，按需自动交接');
-      else if (percent >= 85 && msg.meta.sessionSlot === 'primary') details.push('可用 /handoff @成员 本轮任务 进行单成员交接');
-    } else if (summary.contextMode !== 'structured-http') {
-      details.push('原生窗口占用未知');
-    }
-    if (summary.handoff) telemParts.push(summary.handoff === 'manual' ? '手动交接' : '自动交接');
-    const attempts = diag.promptAttempts?.length ? diag.promptAttempts : [summary];
-    const labels = {
-      completed: '调用完成', failed: '调用失败', cancelled: '已取消', unknown: '结果未知',
-      no_query: '无查询', no_match: '无匹配', source: '来源不可用',
-      budget: '预算裁剪', error: '读取异常', changed: '版本变化',
-    };
-    const rows = [];
-    attempts.forEach((attempt, index) => {
-      if (!attempt.memoryQuerySource && !attempt.memoryHits?.length && attempt.memoryStatus) return;
-      const status = attempt.memoryStatus ? labels[attempt.memoryStatus] || labels.unknown :
-        ('未记录');
-      const refs = attempt.memoryHits?.map(hit => hit.id.slice(0, 8) + ' v' + hit.revision + ' · ' + hit.match);
-      const phase = attempt.memoryQuerySource === 'goal'
-        ? (msg.meta.goalRound === 1 ? ('首次规划') : ('再规划'))
-        : '';
-      const dynamic = attempt.memoryHits?.filter(hit => !hit.pinned).length;
-      const count = dynamic ? ('动态引用 ' + dynamic + ' 条') : '';
-      rows.push([('记忆请求 #') + (index + 1), phase, count, status,
-        labels[attempt.memoryReason], refs?.join(', ')].filter(Boolean).join(' · '));
-    });
-    if (rows.length) details.push(rows.join('\n'));
-    if (summary.memoryHits?.length && summary.memoryStatus === 'completed') {
-      telemParts.push('记忆 ' + summary.memoryHits.length + ' 条');
-    }
-    if (Number.isSafeInteger(summary.recalledMessages) && summary.recalledMessages > 0) {
-      details.push(`本轮补读 ${summary.recalledMessages} 条历史记录`);
-    }
-    details.push(`本轮省略 ${summary.droppedMessages} 条，截断 ${summary.truncatedMessages} 条`);
-  }
-  const telemetry = escapeAttr([...telemParts, ...details].join(' · '));
+  const telemetry = turnDetails(msg);
   const time = formatTime(msg.timestamp);
   const timeHtml = telemetry
-    ? `<button type="button" class="msg-time" title="${telemetry}" aria-label="${time}，查看本轮详情" aria-expanded="false">${time}</button>`
+    ? `<button type="button" class="msg-time" aria-expanded="false">${time}</button>`
     : `<span class="msg-time">${time}</span>`;
 
   const isLongCard =
     msg.role !== 'user' && (msg.content.length > 480 || msg.content.split('\n').length > 14);
   const collapseBtnHtml = isLongCard
-    ? `<button type="button" class="msg-collapse-btn" title="折叠或展开长回复">▾ 收起</button>`
+    ? `<button type="button" class="msg-collapse-btn"></button>`
     : '';
 
   const quoteData = msg.meta?.quote;
   const quoteHtml =
     quoteData && quoteData.excerpt
-      ? `<div class="msg-quote-block"><span class="msg-quote-ref">↩ 引用${quoteData.senderName ? ` ${escapeAttr(quoteData.senderName)}` : ''}${quoteData.seq != null ? ` #${String(quoteData.seq).padStart(3, '0')}` : ''}${quoteData.kind === 'selection' ? ' · 用户摘录' : quoteData.kind === 'receipt' ? ' · 跨室回执' : ''}${quoteData.truncated ? ' · 已按预算截断' : ''}</span><span class="msg-quote-text">「${escapeAttr(quoteData.excerpt.slice(0, 300))}」</span></div>`
+      ? `<div class="msg-quote-block"><span class="msg-quote-ref"></span><span class="msg-quote-text">「${escapeAttr(quoteData.excerpt.slice(0, 300))}」</span></div>`
       : '';
 
   const branchRefHtml = (msg.meta?.branchRefs ?? [msg.meta?.branchRef]).map(branchRefData =>
@@ -893,12 +953,12 @@ function appendMessageCard(msg, scroll = true, retained) {
           const rangeText = branchRefData.fromSeq === branchRefData.toSeq ? fromTag : `${fromTag}~${toTag}`;
           const lcaTag = `#${String(branchRefData.lcaSeq).padStart(3, '0')}`;
           const countText = `${branchRefData.includedCount ?? branchRefData.messageCount}/${branchRefData.messageCount} 条`;
-          const truncText = branchRefData.truncated ? ' · 按预算截断' : '';
+          const truncText = branchRefData.truncated ? t(' · 按预算截断') : '';
           return `<details class="msg-branch-ref-block">
             <summary class="msg-branch-ref-head">
-              <span class="msg-branch-ref-tag">⎇ 跨分支参考 · ${escapeAttr(branchRefData.sourceTitle || branchRefData.sourceSessionId)}</span>
-              <span class="msg-branch-ref-meta">分叉点 ${lcaTag} 后 ${rangeText}（${countText}${truncText}）</span>
-              <button type="button" class="msg-branch-ref-map-btn" data-open-lineage="${escapeAttr(branchRefData.sourceSessionId)}">地图中查看</button>
+              <span class="msg-branch-ref-tag">${t('⎇ 跨分支参考 ·')} ${escapeAttr(branchRefData.sourceTitle || branchRefData.sourceSessionId)}</span>
+              <span class="msg-branch-ref-meta">${t('分叉点')} ${lcaTag} ${t('后')} ${rangeText}（${countText}${truncText}）</span>
+              <button type="button" class="msg-branch-ref-map-btn" data-open-lineage="${escapeAttr(branchRefData.sourceSessionId)}">${t('地图中查看')}</button>
             </summary>
             <pre class="msg-branch-ref-snapshot">${escapeAttr(branchRefData.snapshot)}</pre>
           </details>`;
@@ -914,13 +974,6 @@ function appendMessageCard(msg, scroll = true, retained) {
         : proc.thinking
           ? 'THINKING'
           : 'ACTIVITY';
-    const summaryBits = [];
-    if (proc.thinking) summaryBits.push(`${proc.thinking.length} 字`);
-    if (proc.thinkingTokens) summaryBits.push(`${proc.thinkingTokens} thinking tok`);
-    if (proc.steps && proc.steps.length > 0) {
-      const names = [...new Set(proc.steps.map((s) => s.name))].slice(0, 4).join(', ');
-      summaryBits.push(`${proc.steps.length} 次工具调用 (${names})`);
-    }
     const stepsHtml =
       proc.steps && proc.steps.length > 0
         ? `<div class="process-steps">${proc.steps
@@ -941,9 +994,9 @@ function appendMessageCard(msg, scroll = true, retained) {
           <span class="process-head-left">
             <span class="process-arrow">▸</span>
             <span class="process-kind">${kindLabel}</span>
-            <span class="process-summary">${escapeAttr(summaryBits.join(' · '))}</span>
+            <span class="process-summary"></span>
           </span>
-          <span class="process-summary">点击展开</span>
+          <span class="process-summary"></span>
         </button>
         <div class="process-body">${stepsHtml}${thinkingHtml}</div>
       </div>
@@ -953,16 +1006,14 @@ function appendMessageCard(msg, scroll = true, retained) {
   const isIncompleteTurn = turnStatus === 'failed' || turnStatus === 'canceled';
   const senderExistsGlobally = (state.config?.agents || []).some((a) => a.id === msg.senderId);
   const canQuote = (msg.role === 'agent' || msg.role === 'user') && !isIncompleteTurn;
-  const passLabel = !canQuote ? '拖动或点击选择信箱转发' :
-    msg.role === 'user' ? '拖到其他讨论室引用，点击选择引用或信箱转发' : '拖到输入框或其他讨论室引用，点击选择更多操作';
-  const forkBtnHtml = `<button type="button" class="hover-act" data-hover="fork" title="从本条消息处分叉创建新会话">⑂ 分叉</button>`;
+  const forkBtnHtml = `<button type="button" class="hover-act" data-hover="fork"></button>`;
   const hoverBarHtml =
     msg.role === 'agent'
       ? `
         <div class="msg-hover-bar">
-          <button type="button" class="hover-act" data-hover="copy">复制</button>
-          ${isIncompleteTurn && senderExistsGlobally ? '<button type="button" class="hover-act hover-act-retry" data-hover="retry">继续 / 重试</button>' : ''}
-          ${canQuote && state.forkedFrom && msg.seq > state.forkedFrom.seq ? '<button type="button" class="hover-act" data-hover="return">回传结论</button>' : ''}
+          <button type="button" class="hover-act" data-hover="copy"></button>
+          ${isIncompleteTurn && senderExistsGlobally ? `<button type="button" class="hover-act hover-act-retry" data-hover="retry"></button>` : ''}
+          ${canQuote && state.forkedFrom && msg.seq > state.forkedFrom.seq ? `<button type="button" class="hover-act" data-hover="return"></button>` : ''}
           ${forkBtnHtml}
         </div>
       `
@@ -973,7 +1024,7 @@ function appendMessageCard(msg, scroll = true, retained) {
   card.innerHTML = `
     <div class="msg-head">
       <div class="msg-head-left">
-        ${msg.role === 'agent' || msg.role === 'user' ? `<button type="button" class="pass-handle" aria-label="${passLabel}" title="${passLabel}">⠿</button>` : ''}
+        ${msg.role === 'agent' || msg.role === 'user' ? `<button type="button" class="pass-handle">⠿</button>` : ''}
         <span class="msg-seq">${seqText}</span>
         <span class="msg-sender">${escapeAttr(visual.name)}</span>
         ${modelBadge}
@@ -988,12 +1039,12 @@ function appendMessageCard(msg, scroll = true, retained) {
         ${collapseBtnHtml}
       </div>
     </div>
-    ${telemetry ? `<div class="msg-telemetry" hidden>${telemetry}</div>` : ''}
+    ${telemetry ? `<div class="msg-telemetry" hidden></div>` : ''}
     ${quoteHtml}
     ${branchRefHtml}
     ${processHtml}
     <div class="md-body">${msg.meta?.evaluation && msg.meta?.runId && turnStatus !== 'failed' && turnStatus !== 'canceled'
-      ? '<details><summary>查看评审原文</summary><pre>' + escapeAttr(msg.content) + '</pre></details>'
+      ? '<details><summary class="review-label"></summary><pre>' + escapeAttr(msg.content) + '</pre></details>'
       : renderMarkdown(
           msg.role === 'agent'
             ? msg.content.replace(/(?:\r?\n)+(?: {0,3}(?:`{3,}|~{3,})[ \t]*(?:json|xml)?[ \t]*\r?\n)? {0,3}<commit-notes>[\s\S]{0,16384}?<\/commit-notes>(?:\r?\n {0,3}(?:`{3,}|~{3,})[ \t]*)?\s*$/i, '')
@@ -1001,7 +1052,7 @@ function appendMessageCard(msg, scroll = true, retained) {
           { files: msg.role === 'agent' },
         )}</div>
     ${deltaCardHtml}
-    ${isLongCard ? '<button type="button" class="msg-expand-footer hidden">展开完整内容 ▾</button>' : ''}
+    ${isLongCard ? `<button type="button" class="msg-expand-footer hidden"></button>` : ''}
   `;
 
   card.querySelector('button.msg-time')?.addEventListener('click', (event) => {
@@ -1014,7 +1065,6 @@ function appendMessageCard(msg, scroll = true, retained) {
     const button = document.createElement('button');
     button.className = 'wf-view-run';
     button.type = 'button';
-    button.textContent = msg.phase === 'workflow:approval' ? '查看审批' : '查看运行图';
     button.addEventListener('click', () => hooks.openWorkflowRun(msg.meta.runId, msg.meta.approvalNode));
     card.append(button);
   }
@@ -1037,7 +1087,7 @@ function appendMessageCard(msg, scroll = true, retained) {
   const toggleCollapse = () => {
     scrollController.preserveAnchor(() => {
       const collapsed = card.classList.toggle('msg-collapsed');
-      if (collapseBtn) collapseBtn.textContent = collapsed ? '▸ 展开' : '▾ 收起';
+      if (collapseBtn) collapseBtn.textContent = collapsed ? `▸ ${t('展开')}` : `▾ ${t('收起')}`;
       if (expandFooter) expandFooter.classList.toggle('hidden', !collapsed);
     });
     minimap.scheduleRefresh();
@@ -1053,7 +1103,7 @@ function appendMessageCard(msg, scroll = true, retained) {
       scrollController.preserveAnchor(() => {
         const isOpen = block.classList.toggle('open');
         const hint = procHead.querySelectorAll('.process-summary')[1];
-        if (hint) hint.textContent = isOpen ? '收起' : '点击展开';
+        if (hint) hint.textContent = isOpen ? t('收起') : t('点击展开');
       });
       minimap.scheduleRefresh();
     });
@@ -1077,7 +1127,7 @@ function appendMessageCard(msg, scroll = true, retained) {
         method: 'POST',
         body: JSON.stringify({ upToSeq: msg.seq, switchTo: true }),
       });
-      toast(`已从 #${String(msg.seq).padStart(3, '0')} 分叉并切换至新分支`);
+      toast(`${t('已从 #')}${String(msg.seq).padStart(3, '0')} ${t('分叉并切换至新分支')}`);
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -1089,19 +1139,19 @@ function appendMessageCard(msg, scroll = true, retained) {
     hoverBar.querySelector('[data-hover="return"]')?.addEventListener('click', () => {
       const parent = state.forkedFrom;
       if (!parent || !state.sessions.some(s => s.id === parent.sessionId && s.worktreeAvailable !== false)) {
-        return toast('原讨论室已不可用');
+        return toast(t('原讨论室已不可用'));
       }
       openMail({ branchReturn: true, original: msg, to: parent.sessionId,
-        text: '分叉点 #' + parent.seq + ' · 结论来源 #' + msg.seq + '\n\n验证结果\n' + msg.content +
-          '\n\n修正的假设\n\n待确认的问题\n' });
+        text: t('分叉点 #') + parent.seq + t(' · 结论来源 #') + msg.seq + t('\n\n验证结果\n') + msg.content +
+          t('\n\n修正的假设\n\n待确认的问题\n') });
     });
 
     const copyBtn = hoverBar?.querySelector('[data-hover="copy"]');
     copyBtn?.addEventListener('click', async () => {
       if (!await copyToClipboard(msg.content)) return;
-      copyBtn.textContent = '已复制';
+      copyBtn.textContent = t('已复制');
       setTimeout(() => {
-        copyBtn.textContent = '复制';
+        copyBtn.textContent = t('复制');
       }, 1200);
     });
 
@@ -1140,7 +1190,7 @@ function appendMessageCard(msg, scroll = true, retained) {
   } else if (isUnattributable) {
     card.querySelector('[data-open-workspace-git]')?.addEventListener('click', () => {
       if (!state.git.supported) {
-        toast('当前服务未启用 Git 审查能力', 'error');
+        toast(t('当前服务未启用 Git 审查能力'), 'error');
         return;
       }
       hooks.openGitPanel();
@@ -1159,6 +1209,7 @@ function appendMessageCard(msg, scroll = true, retained) {
   });
 
   decorateDiscussionCard(card, msg, isMessageMilestone(msg));
+  refreshCardLabels(card, msg, telemetry);
   el.timeline.appendChild(card);
   renderMermaidBlocks(card, update => {
     scrollController.preserveAnchor(update);
@@ -1174,7 +1225,171 @@ function appendMessageCard(msg, scroll = true, retained) {
   }
 }
 
-export function refreshRenderedCardVisuals() {
+// Keep the rendered Markdown, open sections, search highlights and scroll anchor intact.
+export function refreshTimelineLanguage() {
+  refreshTelemetry();
+  scrollController.preserveAnchor(() => {
+    const emptyLog = el.telemetryLog?.querySelector('.log-empty');
+    if (emptyLog) emptyLog.textContent = t('本次查看期间的接力和执行记录会显示在这里。');
+    refreshRenderedCardVisuals(true);
+    const bySequence = new Map(state.messages.map(msg => [msg.seq, msg]));
+    for (const old of el.timeline.querySelectorAll('.verify-card, .vote-card')) {
+      const msg = bySequence.get(Number(old.dataset.msgSeq));
+      if (!msg) continue;
+      if (msg.meta?.voteResult) old.replaceWith(buildVoteCardElement(msg.meta.voteResult, msg.seq));
+      else if (msg.meta?.verification) {
+        const fresh = buildVerifyCardElement(msg);
+        renderMessageImages(fresh, msg);
+        const open = old.querySelectorAll('details');
+        fresh.querySelectorAll('details').forEach((node, i) => { if (open[i]) node.open = open[i].open; });
+        old.replaceWith(fresh);
+      }
+    }
+    for (const button of el.timeline.querySelectorAll('[data-page-direction]')) {
+      button.textContent = pageLabel(Number(button.dataset.pageDirection));
+    }
+    syncDiscussion();
+    scrollController.renderUnreadPill();
+    for (const banner of el.timeline.querySelectorAll('.phase-banner[data-live-phase][data-detail]')) {
+      banner.textContent = '▸ ' + phaseDetail(banner.dataset.detail);
+    }
+    for (const banner of el.timeline.querySelectorAll('.phase-banner[data-phase-key]:not([data-live-phase])')) {
+      const label = getMilestonePhaseBanner(banner.dataset.phaseKey);
+      if (label) banner.textContent = '▸ ' + label;
+    }
+    for (const divider of el.timeline.querySelectorAll('.relay-divider')) {
+      divider.textContent = divider.textContent.replace(/^(?:接力|Relay) #/, t('接力') + ' #');
+    }
+    if (state.searchOpen) refreshSearchAgentOptions();
+    renderLiveBay();
+    renderConcurrencyStrip();
+  });
+}
+
+function refreshCardLabels(card, msg, telemetry = turnDetails(msg)) {
+  const setText = (selector, text) => {
+    const node = card.querySelector(selector);
+    if (node) node.textContent = text;
+    return node;
+  };
+  card.querySelector('[data-reeval]')?.remove();
+  if (!state.strictBlind && msg.role === 'user' && !msg.phase && !msg.meta?.status && state.projectMemory?.enabled !== false) {
+    const picker = document.createElement('select');
+    picker.dataset.reeval = String(msg.seq);
+    picker.className = 'reply-again';
+    const label = isEnglish() ? 'Reassess in a new session…' : '用新会话重评…';
+    picker.setAttribute('aria-label', label);
+    picker.add(new Option(label, ''));
+    for (const agent of getRoomAgents()) picker.add(new Option(agent.name, agent.id));
+    const key = scopeKey();
+    picker.onchange = async () => {
+      const agentId = picker.value;
+      const name = picker.selectedOptions[0]?.text;
+      picker.value = '';
+      if (!agentId || state.strictBlind || key !== scopeKey() || !picker.isConnected) return;
+      if (state.isBusy || state.activeTurns.size || state.activeProtocol) {
+        toast(isEnglish() ? 'Wait for the current turn to finish.' : '请等当前回合结束后重评。');
+        return;
+      }
+      if (!confirm(isEnglish() ? 'Ask ' + name + ' to reassess this question in a new read-only session? This uses another model call.'
+        : '让 ' + name + ' 在新的只读会话里重评这条提问？将额外调用一次模型。')) return;
+      picker.disabled = true;
+      try {
+        await apiFetch('/api/memory/reeval', { method:'POST', body:JSON.stringify({
+          agentId, replyToSeq:msg.seq, sessionId:state.sessionId, workspaceId:state.workspaceId,
+        }) });
+      } catch (err) {
+        if (key === scopeKey()) toast(err.message,'error');
+      } finally { picker.disabled = false; }
+    };
+    if (picker.options.length > 1) card.querySelector('.md-body')?.after(picker);
+  }
+  card.querySelector('.memory-references')?.remove();
+  const memory = msg.meta?.diagnostics?.promptSummary;
+  if (!state.strictBlind && memory?.memoryStatus === 'completed' && memory.memoryHits?.length) {
+    const refs = document.createElement('div');
+    refs.className = 'memory-references';
+    refs.append(isEnglish() ? 'Provided this turn' : '本轮提供');
+    for (const hit of memory.memoryHits) {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'mini-link';
+      link.dataset.memoryRef = hit.id;
+      link.textContent = (isEnglish() ? 'Memory ' : '记忆 ') + hit.id.slice(0,8) + ' · v' + hit.revision;
+      link.title = isEnglish() ? 'View record and current status' : '查看记录与当前状态';
+      link.onclick = async () => {
+        const key = scopeKey();
+        const [{openInspectorTab},{focusMemory}] = await Promise.all([import('./inspector.js'),import('./memory.js')]);
+        if (key !== scopeKey() || !link.isConnected || state.strictBlind) return;
+        openInspectorTab('panel-memory');
+        focusMemory(hit.id);
+      };
+      refs.append(link);
+    }
+    card.querySelector('.md-body')?.before(refs);
+  }
+  const fork = setText('[data-hover="fork"]', '⑂ ' + t('分叉'));
+  if (fork) fork.title = t('从本条消息处分叉创建新会话');
+  setText('[data-hover="copy"]', t('复制'));
+  setText('[data-hover="retry"]', t('继续 / 重试'));
+  setText('[data-hover="return"]', t('回传结论'));
+  setText('.density-toggle', t('查看全文'));
+  if (msg.meta?.evaluation) setText('.review-label', t('查看评审原文'));
+  const independent = card.querySelector('[data-hidden-seqs]');
+  if (independent) {
+    const seqs = independent.dataset.hiddenSeqs.split(', ');
+    independent.title = isEnglish() ? 'Excluded ' + independent.dataset.hiddenSeqs : '未见 ' + seqs.join('、');
+    independent.textContent = isEnglish()
+      ? `Independent reply · Excluded ${seqs[0]}${seqs.length > 1 ? '…' : ''}`
+      : `独立再答 · 未见 ${seqs[0]}${seqs.length > 1 ? ' 等' : ''}`;
+  }
+  if (card.querySelector('.mail-receipts')) renderReceipts(card);
+  if (msg.phase) setText('[data-phase-label]', workflowLabel(msg) || phaseLabel(msg.phase));
+  if (msg.meta?.quote) setText('.msg-quote-ref', quoteLabel(msg.meta.quote));
+  setText('.badge-aside', t('旁路协作'));
+  setText('.wf-view-run', msg.phase === 'workflow:approval' ? t('查看审批') : t('查看运行图'));
+  const pass = card.querySelector('.pass-handle');
+  if (pass) {
+    pass.title = messagePassLabel(msg);
+    pass.setAttribute('aria-label', pass.title);
+  }
+  const inbox = card.querySelector('[data-inbox-badge]');
+  if (inbox) inbox.textContent = inbox.dataset.delivery
+    ? `${inbox.dataset.agent} ${t(inbox.dataset.delivery)}` : t('已投递步间信箱');
+  const time = card.querySelector('button.msg-time');
+  if (time) {
+    time.title = telemetry;
+    time.setAttribute('aria-label', time.textContent + t('，查看本轮详情'));
+    setText('.msg-telemetry', time.title);
+  }
+  const toggle = card.querySelector('.msg-collapse-btn');
+  if (toggle) {
+    toggle.title = t('折叠或展开长回复');
+    toggle.textContent = card.classList.contains('msg-collapsed') ? '▸ ' + t('展开') : '▾ ' + t('收起');
+    setText('.msg-expand-footer', t('展开完整内容') + ' ▾');
+  }
+  const process = card.querySelector('.process-block');
+  if (process) {
+    setText('.process-head-left .process-summary', processSummary(msg.meta.process));
+    setText('.process-head > .process-summary', process.classList.contains('open') ? t('收起') : t('点击展开'));
+  }
+  const changes = msg.meta?.workspaceChanges;
+  const delta = card.querySelector('.turn-delta-card');
+  if (delta && changes) {
+    delta.title = deltaTitle(changes);
+    setText('.turn-delta-card strong', deltaSummary(changes));
+    setText('.turn-delta-go', t('查看差异') + ' ›');
+    const rollback = setText('[data-hover="rollback"]', t('回滚…'));
+    if (rollback) rollback.title = t('查看回滚影响并确认');
+  } else if (changes) {
+    setText('.turn-delta-unattr-text', changes.attribution === 'shared'
+      ? t('执行期间有其他讨论室可写，无法单独回滚')
+      : t('回合未正常收尾，改动归属未确认，无法单独回滚'));
+    setText('[data-open-workspace-git]', t('查看工作区变更'));
+  }
+}
+
+export function refreshRenderedCardVisuals(refreshLanguage = false) {
   const msgBySeq = new Map();
   for (const m of state.messages || []) {
     msgBySeq.set(m.seq, m);
@@ -1187,6 +1402,7 @@ export function refreshRenderedCardVisuals() {
       senderName: msg.senderName,
     });
     card.style.setProperty('--node-color', visual.color);
+    if (refreshLanguage) refreshCardLabels(card, msg);
     const senderEl = card.querySelector('.msg-sender');
     if (senderEl) senderEl.textContent = visual.name;
     const targetBadge = card.querySelector('[data-target-badge]');
@@ -1200,7 +1416,7 @@ export function appendRelayDivider(fromName, toIds, hop) {
   const div = document.createElement('div');
   div.className = 'relay-divider';
   const targetsText = (toIds || []).map((id) => resolveAgentHandle(id)).join(' ');
-  div.textContent = `接力 #${hop} · ${fromName} → ${targetsText}`;
+  div.textContent = `${t('接力')} #${hop} · ${fromName} → ${targetsText}`;
   el.timeline.appendChild(div);
   scrollController.onContentAppended({ isMessage: false });
 }
@@ -1212,7 +1428,8 @@ export function appendPhaseBanner(detail, phaseKey = '') {
   div.className = 'phase-banner';
   div.dataset.livePhase = '1';
   if (phaseKey) div.dataset.phaseKey = phaseKey;
-  div.textContent = `▸ ${detail}`;
+  div.dataset.detail = detail;
+  div.textContent = `▸ ${phaseDetail(detail)}`;
   el.timeline.appendChild(div);
   scrollController.onContentAppended({ isMessage: false });
   minimap.scheduleRefresh();
@@ -1230,11 +1447,18 @@ const WINDOW_STEP = 60;
 let windowStart = 0;
 let windowEnd = 0;
 
+function pageLabel(direction) {
+  const count = direction < 0 ? windowStart : state.messages.length - windowEnd;
+  if (isEnglish()) return (direction < 0 ? 'Earlier messages' : 'Later messages') + ' (' + count + ')';
+  return (direction < 0 ? '查看更早消息' : '查看后续消息') + '（' + count + '）';
+}
+
 function pageButton(direction) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'timeline-page';
-  button.textContent = direction < 0 ? '查看更早消息（' + windowStart + '）' : '查看后续消息（' + (state.messages.length - windowEnd) + '）';
+  button.dataset.pageDirection = direction;
+  button.textContent = pageLabel(direction);
   button.onclick = () => pageTimeline(direction);
   el.timeline.appendChild(button);
 }
@@ -1358,7 +1582,9 @@ function updateLiveClock() {
     const quiet = Math.max(0, Math.floor((now - (turn.lastActivityAt || turn.startedAt)) / 1000));
     if (entry.clock) {
       entry.clock.textContent =
-        `已运行 ${seconds}s · ${turn.steps.length} 次工具` + (quiet >= 15 ? ` · ${quiet}s 无新输出` : '');
+        isEnglish()
+          ? `Running ${seconds}s · ${turn.steps.length} tool calls` + (quiet >= 15 ? ` · No output for ${quiet}s` : '')
+          : `已运行 ${seconds}s · ${turn.steps.length} 次工具` + (quiet >= 15 ? ` · ${quiet}s 无新输出` : '');
     }
     if (entry.compactClock) {
       entry.compactClock.textContent = `${seconds}s`;
@@ -1398,14 +1624,16 @@ export function markInboxDeliveredOnCard(seqs, agentName, deliveryState = 'hook_
       left.appendChild(badge);
     }
     badge.className = `msg-badge ${meta.cls}`;
-    badge.textContent = `${agentName} ${meta.label}`;
+    badge.dataset.agent = agentName;
+    badge.dataset.delivery = meta.label;
+    badge.textContent = `${agentName} ${t(meta.label)}`;
   }
 }
 
 function triggerWhisperForTurn(turn) {
   const agent = getRoomAgents().find(a => a.id === turn.agentId);
-  if (!agent || !turn.turnId) return toast('回合信息尚未同步');
-  prepareDirectedQuote({ kind: 'note', senderName: agent.name, excerpt: '仅投递给当前运行中的任务' }, agent, turn.turnId);
+  if (!agent || !turn.turnId) return toast(t('回合信息尚未同步'));
+  prepareDirectedQuote({ kind: 'note', senderName: agent.name, excerpt: t('仅投递给当前运行中的任务') }, agent, turn.turnId);
 }
 
 function getIdleEnabledAgents() {
@@ -1415,7 +1643,7 @@ function getIdleEnabledAgents() {
 function triggerAsideReviewForTurn(turn) {
   const idle = getIdleEnabledAgents();
   if (idle.length === 0) {
-    toast('当前没有空闲智能体可旁路评议');
+    toast(t('当前没有空闲智能体可旁路评议'));
     return;
   }
   const idleHandle = resolveAgentHandle(idle[0].id);
@@ -1423,20 +1651,20 @@ function triggerAsideReviewForTurn(turn) {
   hooks.setComposerMode('free');
   const cur = el.msgInput.value.trim();
   el.msgInput.value = cur
-    ? `${idleHandle} 看看 ${targetHandle} 的实时进度：${cur}`
-    : `${idleHandle} 看看 ${targetHandle} 当前的思考进度有没有偏航或遗漏，必要时直接给它递纸条。`;
+    ? `${idleHandle} ${t('看看')} ${targetHandle} ${t('的实时进度：')}${cur}`
+    : `${idleHandle} ${t('看看')} ${targetHandle} ${t('当前的思考进度有没有偏航或遗漏，必要时直接给它递纸条。')}`;
   hooks.insertIntoComposer('', { focus: true });
 }
 
 async function triggerStopForTurn(turn) {
   try {
-    if (!turn.turnId) return toast('回合信息尚未同步');
+    if (!turn.turnId) return toast(t('回合信息尚未同步'));
     const result = await apiFetch('/api/stop', {
       method: 'POST',
       body: JSON.stringify({ agentId: turn.agentId, turnId: turn.turnId }),
     });
-    if (!result.aborted) return toast('该回合已结束，未中止其他任务');
-    toast(`已发送单节点中止信号：${resolveAgentDisplayName(turn.agentId, turn.agentName)}`);
+    if (!result.aborted) return toast(t('该回合已结束，未中止其他任务'));
+    toast(`${t('已发送单节点中止信号：')}${resolveAgentDisplayName(turn.agentId, turn.agentName)}`);
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -1450,21 +1678,21 @@ function createLiveCardDom(turn) {
   card.dataset.passAgent = turn.agentId;
   card.dataset.passTurn = turn.turnId;
   card.style.setProperty('--node-color', color);
-  const subtitle = [turn.phase, turn.fromName ? `← ${turn.fromName}` : ''].filter(Boolean).join(' · ');
+
 
   card.innerHTML = `
     <div class="live-card-head">
       <div class="live-card-title-wrap">
-        <span style="color:${color};font-weight:700">● ${escapeAttr(visual.name)} <span style="color:var(--text-muted);font-weight:400">${escapeAttr(subtitle)}</span></span>
+        <span style="color:${color};font-weight:700">● ${escapeAttr(visual.name)} <span class="live-phase" style="color:var(--text-muted);font-weight:400"></span></span>
         <span class="live-clock" style="color:var(--text-muted);font-size:11px"></span>
         <span class="live-lease-tag hidden"></span>
         <span class="live-inbox-tag hidden"></span>
       </div>
       <div class="live-card-actions">
         <span class="live-tool-tag hidden"></span>
-        <button type="button" class="live-act-btn hidden" data-live-act="aside-review" title="让空闲节点实时审阅此圆桌成员进度并在需要时递纸条">旁路评议</button>
-        <button type="button" class="live-act-btn" data-live-act="whisper" title="向此节点发送步间纸条（不打断）">递纸条</button>
-        <button type="button" class="live-act-btn danger" data-live-act="stop" title="仅中止此节点，不影响其他正在运行的节点">■ 停</button>
+        <button type="button" class="live-act-btn hidden" data-live-act="aside-review"></button>
+        <button type="button" class="live-act-btn" data-live-act="whisper"></button>
+        <button type="button" class="live-act-btn danger" data-live-act="stop"></button>
       </div>
     </div>
     <div class="live-thinking hidden">
@@ -1510,7 +1738,7 @@ let asideKey = '';
 
 function renderLiveCompactBar() {
   if (!el.liveCompactBar) return;
-  const key = JSON.stringify([...state.activeTurns.values()].map(t => {
+  const key = document.documentElement.lang + JSON.stringify([...state.activeTurns.values()].map(t => {
     const { name, color } = resolveAgentVisual(t.agentId, { senderName: t.agentName });
     return [t.turnId, t.tool, name, color];
   }));
@@ -1530,8 +1758,8 @@ function renderLiveCompactBar() {
       <span class="live-compact-name">${escapeAttr(visual.name)}</span>
       <span class="live-compact-clock">0s</span>
       ${toolLabel ? `<span class="live-compact-tool">${escapeAttr(toolLabel)}</span>` : ''}
-      <button type="button" class="live-act-btn" data-act="whisper" title="递纸条">递纸条</button>
-      <button type="button" class="live-act-btn danger" data-act="stop" title="停止此节点">■</button>
+      <button type="button" class="live-act-btn" data-act="whisper" title="${t('递纸条')}">${t('递纸条')}</button>
+      <button type="button" class="live-act-btn danger" data-act="stop" title="${t('停止此节点')}">■</button>
     `;
     chip.querySelector('[data-act="whisper"]')?.addEventListener('click', () => triggerWhisperForTurn(turn));
     chip.querySelector('[data-act="stop"]')?.addEventListener('click', () => void triggerStopForTurn(turn));
@@ -1569,13 +1797,13 @@ export function renderLiveBay() {
   el.liveBay.classList.remove('hidden');
   el.liveBay.classList.toggle('compact', state.liveBayCompact);
   if (el.btnLiveCompact) {
-    el.btnLiveCompact.textContent = state.liveBayCompact ? '▴ 展开详情' : '▾ 紧凑模式';
+    el.btnLiveCompact.textContent = state.liveBayCompact ? t('▴ 展开详情') : t('▾ 紧凑模式');
   }
   el.liveCompactBar?.classList.toggle('hidden', !state.liveBayCompact);
   el.liveGrid.classList.toggle('hidden', state.liveBayCompact);
 
   el.liveBayTitle.textContent =
-    count > 1 ? `${count} 位成员正在并行讨论` : '正在回复';
+    count > 1 ? (isEnglish() ? `${count} agents responding` : `${count} 位成员正在并行讨论`) : t('正在回复');
 
   for (const [id, entry] of liveCardRegistry.entries()) {
     if (state.activeTurns.get(id)?.turnId !== entry.turnId) {
@@ -1585,19 +1813,19 @@ export function renderLiveBay() {
   }
 
   const idleAsideAgents = state.activeProtocol === 'roundtable' && !state.strictBlind ? getIdleEnabledAgents() : [];
-  const key = JSON.stringify(idleAsideAgents.map(a => [a.id, a.name, a.color]));
+  const key = document.documentElement.lang + JSON.stringify(idleAsideAgents.map(a => [a.id, a.name, a.color]));
   if (el.liveAsideBar && key !== asideKey) {
     asideKey = key;
     if (idleAsideAgents.length > 0) {
       el.liveAsideBar.classList.remove('hidden');
-      el.liveAsideBar.innerHTML = '<span class="live-aside-label">空闲可旁路协作：</span>';
+      el.liveAsideBar.innerHTML = `<span class="live-aside-label">${t('空闲可旁路协作：')}</span>`;
       for (const ag of idleAsideAgents) {
         const visual = resolveAgentVisual(ag.id);
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'live-aside-chip';
         btn.style.setProperty('--node-color', visual.color);
-        btn.title = `点击 @${ag.name} 并发旁路交流（可实时查看运行中队友进度并代你递纸条）`;
+        btn.title = isEnglish() ? `Ask @${ag.name} to review progress or send a note` : `点击 @${ag.name} 并发旁路交流（可实时查看运行中队友进度并代你递纸条）`;
         btn.textContent = `@${ag.name}`;
         btn.addEventListener('click', () => {
           hooks.setComposerMode('free');
@@ -1619,6 +1847,18 @@ export function renderLiveBay() {
       el.liveGrid.appendChild(entry.card);
     }
 
+    if (entry.lang !== document.documentElement.lang) {
+      entry.lang = document.documentElement.lang;
+      entry.card.querySelector('.live-phase').textContent = [phaseLabel(turn.phase), turn.fromName ? `← ${turn.fromName}` : ''].filter(Boolean).join(' · ');
+      const action = (key, label, title) => {
+        const button = entry.card.querySelector('[data-live-act="' + key + '"]');
+        button.textContent = label;
+        button.title = title;
+      };
+      action('aside-review', t('旁路评议'), t('让空闲节点实时审阅此圆桌成员进度并在需要时递纸条'));
+      action('whisper', t('递纸条'), t('向此节点发送步间纸条（不打断）'));
+      action('stop', '■ ' + t('停'), t('仅中止此节点，不影响其他正在运行的节点'));
+    }
     if (entry.asideReviewBtn) {
       entry.asideReviewBtn.classList.toggle('hidden', !(state.activeProtocol === 'roundtable' && !turn.isAside && idleAsideAgents.length > 0));
     }
@@ -1626,13 +1866,13 @@ export function renderLiveBay() {
     if (entry.leaseTag) {
       const roomWritable = state.config?.permissionMode && state.config.permissionMode !== 'read-only';
       if (turn.hasWriteLease) {
-        entry.leaseTag.textContent = '写锁';
+        entry.leaseTag.textContent = t('写锁');
         entry.leaseTag.className = 'live-lease-tag lease-write';
       } else if (turn.writeScope === 'room') {
-        entry.leaseTag.textContent = turn.overlapped ? '并行共享 · 禁回滚' : '本室可写';
+        entry.leaseTag.textContent = turn.overlapped ? t('并行共享 · 禁回滚') : t('本室可写');
         entry.leaseTag.className = `live-lease-tag ${turn.overlapped ? 'lease-shared' : 'lease-room'}`;
       } else if (roomWritable && turn.effectivePermissionMode === 'read-only') {
-        entry.leaseTag.textContent = '只读参谋';
+        entry.leaseTag.textContent = t('只读参谋');
         entry.leaseTag.className = 'live-lease-tag lease-ro';
       } else {
         entry.leaseTag.className = 'live-lease-tag hidden';
@@ -1644,10 +1884,10 @@ export function renderLiveBay() {
       const deliv = turn.deliveredInboxCount || 0;
       if (pend > 0) {
         entry.inboxTag.textContent =
-          turn.hookSupported === false ? `${pend} 等待本轮结束后接力` : `${pend} 等待步间投递`;
+          turn.hookSupported === false ? `${pend} ${t('等待本轮结束后接力')}` : `${pend} ${t('等待步间投递')}`;
         entry.inboxTag.className = 'live-inbox-tag inbox-pending';
       } else if (deliv > 0) {
-        entry.inboxTag.textContent = `${deliv} Hook 已转交`;
+        entry.inboxTag.textContent = `${deliv} ${t('Hook 已转交')}`;
         entry.inboxTag.className = 'live-inbox-tag inbox-delivered';
       } else if (
         turn.hookSupported === false &&
@@ -1655,11 +1895,11 @@ export function renderLiveBay() {
         ['untrusted', 'not-configured', 'unsupported'].includes(turn.hookStatus)
       ) {
         entry.inboxTag.textContent =
-          turn.hookStatus === 'untrusted' ? '未信任 · 收尾接力' : '当前使用收尾接力';
+          turn.hookStatus === 'untrusted' ? t('未信任 · 收尾接力') : t('当前使用收尾接力');
         entry.inboxTag.title =
           turn.hookStatus === 'untrusted'
-            ? '当前目录尚未加入 Codex 受信任列表，可在右侧检查器复制一次性授权命令开启步间 Hook'
-            : '当前节点暂走回合收尾自动接力投递';
+            ? t('当前目录尚未加入 Codex 受信任列表，可在右侧检查器复制一次性授权命令开启步间 Hook')
+            : t('当前节点暂走回合收尾自动接力投递');
         entry.inboxTag.className = 'live-inbox-tag inbox-pending';
       } else {
         entry.inboxTag.className = 'live-inbox-tag hidden';
@@ -1678,12 +1918,12 @@ export function renderLiveBay() {
       entry.thinkWrap.classList.remove('hidden');
       entry.thinkKind.textContent =
         turn.thinkingChannel === 'reasoning_summary' ? 'REASONING SUMMARY' : 'THINKING PROCESS';
-      entry.thinkStat.textContent = `${turn.thinking ? `${turn.thinking.length} 字` : ''}${
+      entry.thinkStat.textContent = `${turn.thinking ? `${turn.thinking.length} ${t('字')}` : ''}${
         turn.steps?.length ? ` · ${turn.steps.length} tools` : ''
       }`;
       const stepLine =
         turn.steps && turn.steps.length > 0
-          ? `[工具] ${turn.steps.slice(-8).map((s) => (s.summary ? `${s.name}(${s.summary})` : s.name)).join(' → ')}\n`
+          ? `[${t('工具')}] ${turn.steps.slice(-8).map((s) => (s.summary ? `${s.name}(${s.summary})` : s.name)).join(' → ')}\n`
           : '';
       entry.thinkText.textContent = `${stepLine}${turn.thinking?.slice(-4000) || ''}`.trim();
       scrollController.followLiveScrollable(entry.thinkWrap);
@@ -1692,8 +1932,8 @@ export function renderLiveBay() {
     }
 
     const livePreview =
-      turn.text.length > 12000 ? `…[前文已省略，完成后完整展示]…\n${turn.text.slice(-12000)}` : turn.text;
-    const preview = livePreview || (turn.thinking ? '正在整理最终回复...' : '正在建立推理链路...');
+      turn.text.length > 12000 ? `…[${t('前文已省略，完成后完整展示')}]…\n${turn.text.slice(-12000)}` : turn.text;
+    const preview = livePreview || (turn.thinking ? t('正在整理最终回复...') : t('正在建立推理链路...'));
     if (entry.preview !== preview) {
       entry.preview = preview;
       // A truncated prefix may contain the opening code fence.
@@ -1748,15 +1988,16 @@ export function renderContextRibbon() {
 
   if (pending.length && user) {
     const names = pending.map(a => resolveAgentDisplayName(a.id, a.name));
-    label = pending.length === 1 ? names[0] + ' 尚未完成回答' : pending.length + ' 位成员未完成回答';
+    label = isEnglish() ? (pending.length === 1 ? `${names[0]} has not finished` : `Unfinished replies: ${pending.length}`)
+      : pending.length === 1 ? names[0] + ' 尚未完成回答' : pending.length + ' 位成员未完成回答';
     if (pending.length > 1) {
-      targets.setAttribute('aria-label', '选择补答成员');
-      targets.add(new Option('全部未完成成员', ''));
+      targets.setAttribute('aria-label', t('选择补答成员'));
+      targets.add(new Option(t('全部未完成成员'), ''));
       pending.forEach((a, i) => targets.add(new Option(names[i], a.id)));
     }
     hintTag = 'continue:' + pending.map(a => a.id).join(',');
     primaryAction = {
-      text: '继续补答',
+      text: t('继续补答'),
       run: async () => {
         await apiFetch('/api/continue', {
           method: 'POST',
@@ -1768,10 +2009,10 @@ export function renderContextRibbon() {
       },
     };
   } else if (state.pingPongHit) {
-    label = '检测到连续交锋';
+    label = t('检测到连续交锋');
     hintTag = 'pingpong';
     primaryAction = {
-      text: '总结分歧',
+      text: t('总结分歧'),
       run: async () => {
         await apiFetch('/api/summarize', { method: 'POST', body: '{}' });
       },
@@ -1791,10 +2032,10 @@ export function renderContextRibbon() {
       if (!report) {
         const verifier = state.executionAvailable ? pickDefaultVerifier() : null;
         if (verifier) {
-          label = `本轮改动了 ${changedCount} 个文件，建议先运行验证再提交`;
+          label = isEnglish() ? `${fileCount(changedCount)} changed. Verify before committing.` : `本轮改动了 ${changedCount} 个文件，建议先运行验证再提交`;
           hintTag = `post-edit-verify:${latestEdit.seq}:${verifier.id}`;
           primaryAction = {
-            text: `运行 ${verifier.name}`,
+            text: `${t('运行')} ${verifierName(verifier)}`,
             run: async () => {
               await apiFetch('/api/verify', {
                 method: 'POST',
@@ -1804,15 +2045,15 @@ export function renderContextRibbon() {
           };
           if (state.git?.supported) {
             secondaryAction = {
-              text: '查看改动 / Git',
+              text: t('查看改动 / Git'),
               run: () => { hooks.openGitPanel(); },
             };
           }
         } else if (state.git?.supported) {
-          label = `本轮改动了 ${changedCount} 个文件，可审查改动并提交`;
+          label = isEnglish() ? `${fileCount(changedCount)} changed. Review and commit when ready.` : `本轮改动了 ${changedCount} 个文件，可审查改动并提交`;
           hintTag = `post-edit-git:${latestEdit.seq}`;
           primaryAction = {
-            text: '打开 Git 审查',
+            text: t('打开 Git 审查'),
             run: () => { hooks.openGitPanel(); },
           };
         }
@@ -1820,53 +2061,81 @@ export function renderContextRibbon() {
         const agent = (state.config?.agents || []).find(a => a.id === latestEdit.senderId);
         const displayName = resolveAgentDisplayName(latestEdit.senderId, latestEdit.senderName);
         const handle = agent?.aliases?.[0] || `@${latestEdit.senderId}`;
-        label = `验证未通过（${report.name || '检查'}），可交给 ${displayName} 定位修复`;
+        label = isEnglish() ? `${verifierName(report) || 'Check'} failed. Ask ${displayName} to fix it.` : `验证未通过（${verifierName(report) || t('检查')}），可交给 ${displayName} 定位修复`;
         hintTag = `post-verify-fail:${latestVerify.seq}`;
         primaryAction = {
-          text: `发给 ${displayName} 修复`,
+          text: isEnglish() ? `Ask ${displayName} to fix` : `发给 ${displayName} 修复`,
           run: () => {
-            hooks.insertIntoComposer(`${handle} 验证（${report.name || '检查'}）未通过，请结合最新验证报错定位并修复。`);
+            hooks.insertIntoComposer(`${handle} ${t('验证（')}${verifierName(report) || t('检查')}${t('）未通过，请结合最新验证报错定位并修复。')}`);
           },
         };
         if (state.git?.supported) {
           secondaryAction = {
-            text: '查看改动 / Git',
+            text: t('查看改动 / Git'),
             run: () => { hooks.openGitPanel(); },
           };
         }
       } else if (state.git?.supported) {
-        label = `验证已通过（${report.name || '检查'}），可审查 ${changedCount} 个改动文件并提交`;
+        label = isEnglish() ? `${verifierName(report) || 'Check'} passed. Review ${fileCount(changedCount)} before committing.` : `验证已通过（${verifierName(report) || t('检查')}），可审查 ${changedCount} 个改动文件并提交`;
         hintTag = `post-verify-ok:${latestVerify.seq}`;
         primaryAction = {
-          text: '打开 Git 审查',
+          text: t('打开 Git 审查'),
           run: () => { hooks.openGitPanel(); },
         };
       }
     }
 
-    // Priority 4: Context compaction (dropped messages or high window usage)
+    // Priority 4: Context compaction or thread window governance
     if (!primaryAction) {
-      const latest = state.messages.findLast(m => m.role === 'agent' && m.meta?.diagnostics?.promptSummary);
-      const summary = latest?.meta?.diagnostics?.promptSummary;
-      const dropped = summary?.droppedMessages || 0;
-      const sample = summary?.windowSample;
-      const ratio = sample && sample.windowTokens > 0 ? sample.usedTokens / sample.windowTokens : 0;
-      const alreadyCompacted =
-        !latest ||
-        latest.seq <= (state.compaction?.upToSeq || 0) ||
-        latest.seq < (user?.seq || 0) ||
-        state.messages.some(m => m.phase === 'session:compaction' && m.seq > latest.seq);
-      if (!alreadyCompacted && (dropped >= 8 || ratio >= 0.78)) {
-        label = dropped >= 8
-          ? `本次上下文已省略 ${dropped} 条消息，可用 /recall 按序号补读`
-          : `当前上下文窗口已占用 ${Math.round(ratio * 100)}%，建议压缩整理历史`;
-        hintTag = `compact:${latest.seq}:${dropped}:${Math.round(ratio * 100)}`;
-        primaryAction = {
-          text: '压缩全室历史',
-          run: async () => {
-            await apiFetch('/api/compact', { method: 'POST', body: '{}' });
-          },
-        };
+      const { health, latest, dropped, ratio, maxGapCount, unfinished, attentionReason, needsAttention } = roomContextPressure();
+      const latestSeq = latest?.seq ?? state.messages.at(-1)?.seq ?? 0;
+      const shouldShow = needsAttention && (latest ? latest.seq >= (user?.seq || 0) : Boolean(health));
+      if (shouldShow) {
+        const pct = Math.round(ratio * 100);
+        if (attentionReason === 'window' && health?.history && !health.history.needsCompaction && hooks.openBriefPopover) {
+          label = isEnglish()
+            ? `Member context window ${pct}% full. Review threads or hand off.`
+            : `成员上下文窗口已占用 ${pct}%，建议管理线程或发起交接`;
+          hintTag = `context-window:${latestSeq}:${pct}`;
+          primaryAction = {
+            text: t('管理视野与线程 →'),
+            run: () => { hooks.openBriefPopover?.(); },
+          };
+        } else if (attentionReason === 'gaps' && maxGapCount > 0 && hooks.openBriefPopover) {
+          label = isEnglish()
+            ? `Member history has ${maxGapCount} gaps. Review context or use /recall.`
+            : `成员存在 ${maxGapCount} 条历史缺口，可查看视野或用 /recall 补读`;
+          hintTag = `context-gaps:${latestSeq}:${maxGapCount}`;
+          primaryAction = {
+            text: t('管理视野与线程 →'),
+            run: () => { hooks.openBriefPopover?.(); },
+          };
+        } else if (attentionReason === 'unfinished' && unfinished) {
+          label = isEnglish()
+            ? `Last compaction incomplete (draft ${unfinished}). Resume room compaction.`
+            : `上次历史压缩未完成（草稿 ${unfinished}），可继续压缩整理`;
+          hintTag = `compact-unfinished:${latestSeq}:${unfinished}`;
+          primaryAction = {
+            text: t('压缩全室历史'),
+            run: async () => {
+              await apiFetch('/api/compact', { method: 'POST', body: '{}' });
+            },
+          };
+        } else if (dropped >= 8 || ratio >= 0.78 || health?.history?.needsCompaction) {
+          const histPct = Math.round((health?.history?.budgetUsageRatio || 0) * 100);
+          label = dropped >= 8
+            ? isEnglish() ? `Messages omitted: ${dropped}. Use /recall to retrieve them.` : `本次上下文已省略 ${dropped} 条消息，可用 /recall 按序号补读`
+            : ratio >= 0.78
+              ? isEnglish() ? `Context ${pct}% full. Consider compacting history.` : `当前上下文窗口已占用 ${pct}%，建议压缩整理历史`
+              : isEnglish() ? `Uncompacted history reached ${histPct}% of budget. Consider compacting.` : `未压缩历史已占预算 ${histPct}%，建议压缩整理历史`;
+          hintTag = `compact:${latestSeq}:${dropped}:${pct}:${histPct}`;
+          primaryAction = {
+            text: t('压缩全室历史'),
+            run: async () => {
+              await apiFetch('/api/compact', { method: 'POST', body: '{}' });
+            },
+          };
+        }
       }
     }
 
@@ -1875,24 +2144,24 @@ export function renderContextRibbon() {
       const ledger = state.decisionLedger;
       const count = (ledger.consensus?.length || 0) + (ledger.actionItems?.length || 0);
       if (count > 0) {
-        label = `本轮已沉淀 ${count} 条讨论结论，可顺手收纳到桌边`;
+        label = isEnglish() ? `Decisions to save: ${count}` : `本轮已沉淀 ${count} 条讨论结论，可顺手收纳到桌边`;
         hintTag = `ledger:${ledger.updatedAt || count}`;
         primaryAction = {
-          text: '钉入背景',
+          text: t('钉入背景'),
           run: async () => {
             await apiFetch('/api/ledger/pin', { method: 'POST', body: '{}' });
-            toast('已将讨论结论钉入讨论背景');
+            toast(t('已将讨论结论钉入讨论背景'));
           },
         };
         if (state.projectMemory?.enabled !== false) {
           secondaryAction = {
-            text: '提取候选记忆',
+            text: t('提取候选记忆'),
             run: async () => {
               const res = await apiFetch('/api/memory/promote', { method: 'POST', body: '{}' });
               toast(
                 res.addedCount > 0
-                  ? `新增 ${res.addedCount} 条待确认记忆`
-                  : '没有新增候选，请检查记忆开关与已有条目',
+                  ? `${t('新增')} ${res.addedCount} ${t('条待确认记忆')}`
+                  : t('没有新增候选，请检查记忆开关与已有条目'),
               );
             },
           };
@@ -1913,8 +2182,8 @@ export function renderContextRibbon() {
     }
     if (count >= 2 && state.verifiers?.some(v => v.id === report.verifierId)) {
       hintTag = 'repeat-failure:' + checks[0].id;
-      label = '「' + report.name + '」已连续失败 ' + count + ' 次，可交给团队自主修复并验证';
-      primaryAction = { text: '自主推进', run: () => openGoalStart(report) };
+      label = isEnglish() ? `${verifierName(report)} failed ${count} times in a row. The team can investigate and verify a fix.` : '「' + verifierName(report) + '」已连续失败 ' + count + ' 次，可交给团队自主修复并验证';
+      primaryAction = { text: t('自主推进'), run: () => openGoalStart(report) };
     }
   }
   if (!primaryAction) return hide();
@@ -1924,14 +2193,15 @@ export function renderContextRibbon() {
   bar.dataset.hint = key;
   bar.innerHTML = '<span class="ribbon-label"></span><div class="ribbon-actions">' +
     '<button type="button" class="ribbon-btn"></button>' +
-    '<button type="button" class="mini-link" aria-label="本轮忽略建议">本轮忽略</button></div>';
+    `<button type="button" class="mini-link" aria-label="${t('本轮忽略建议')}">${t('本轮忽略')}</button></div>`;
   bar.querySelector('.ribbon-label').textContent = label;
   const actionsWrap = bar.querySelector('.ribbon-actions');
   const button = bar.querySelector('.ribbon-btn');
   const ignoreBtn = bar.querySelector('.mini-link');
   if (targets.length) button.before(targets);
   button.textContent = primaryAction.text;
-  button.onclick = async () => {
+  button.onclick = async (e) => {
+    e.stopPropagation();
     if (scope !== scopeKey() || button.disabled) return;
     button.disabled = true;
     try {
@@ -2041,6 +2311,8 @@ export function setTokenPopoverOpen(open) {
 }
 
 function formatCacheHitRate(row) {
+  if (row.cacheHitRate !== undefined) return row.cacheHitRate === null ? '' :
+    `${t('缓存命中率')} ${Math.round(1000 * row.cacheHitRate) / 10}%`;
   const { inputTokens, cachedInputTokens: cached } = row;
   if (!row.hasUsage || !Number.isFinite(cached) || cached < 0 || !Number.isFinite(inputTokens) || inputTokens < 0) return '';
   const adapter = state.config?.agents?.find((agent) => agent.id === row.senderId)?.adapter;
@@ -2049,7 +2321,7 @@ function formatCacheHitRate(row) {
   const separate = adapter === 'agy' || (!adapter && cached > inputTokens);
   const totalInput = separate ? inputTokens + cached : inputTokens;
   if (!totalInput || cached > totalInput) return '';
-  return `缓存命中率 ${Math.round(1000 * cached / totalInput) / 10}%`;
+  return `${t('缓存命中率')} ${Math.round(1000 * cached / totalInput) / 10}%`;
 }
 
 export function renderTokenPopover() {
@@ -2064,7 +2336,8 @@ export function renderTokenPopover() {
         <span class="tok-head-title">MODEL TOKEN BREAKDOWN</span>
         <span class="tok-head-total">0 TOK</span>
       </div>
-      <div class="tok-empty">本会话尚无模型发言统计</div>
+      <div class="tok-empty">${t('本会话尚无模型发言统计')}</div>
+      <button type="button" class="mini-link usage-link" data-open-analytics>${t('全员活跃与用量 →')}</button>
     `;
     return;
   }
@@ -2074,7 +2347,7 @@ export function renderTokenPopover() {
       const visual = resolveAgentVisual(r.senderId, { senderName: r.senderName });
       const color = visual.color;
       const pct = total > 0 ? Math.round((r.totalTokens / total) * 100) : 0;
-      const totalStr = r.hasUsage ? `${formatTokenCount(r.totalTokens)} TOK` : '未上报';
+      const totalStr = r.hasUsage ? `${formatTokenCount(r.totalTokens)} TOK` : t('未上报');
       const pctHtml = r.hasUsage && total > 0 ? `<span class="tok-row-pct">${pct}%</span>` : '';
       const modelHtml = r.model ? `<span class="tok-row-model" title="${escapeAttr(r.model)}">${escapeAttr(r.model)}</span>` : '';
 
@@ -2082,17 +2355,18 @@ export function renderTokenPopover() {
       if (r.hasUsage) {
         subParts.push(`IN ${formatTokenCount(r.inputTokens)}`);
         subParts.push(`OUT ${formatTokenCount(r.outputTokens)}`);
+        if (r.cachedInputTokens > 0 && r.cacheHitRate != null) subParts.push(`${t('缓存读取')} ${formatTokenCount(r.cachedInputTokens)}`);
         if (r.thinkingTokens > 0) subParts.push(`THINK ${formatTokenCount(r.thinkingTokens)}`);
       } else {
-        subParts.push('无 Token 明细');
+        subParts.push(t('无 Token 明细'));
       }
       const durText = r.durationMs > 0 ? `${(r.durationMs / 1000).toFixed(1)}s` : '';
-      const ttftText = typeof r.avgTtftMs === 'number' ? `首段思考或正文 ${(r.avgTtftMs / 1000).toFixed(2)}s` : '';
+      const ttftText = typeof r.avgTtftMs === 'number' ? `${t('首段思考或正文')} ${(r.avgTtftMs / 1000).toFixed(2)}s` : '';
       const cacheRate = formatCacheHitRate(r);
       const cacheTip = cacheRate ? ` / ${cacheRate}` : '';
 
       return `
-        <div class="tok-row" style="--node-color:${color}" title="合计 ${r.totalTokens.toLocaleString()} tokens (输入 ${r.inputTokens.toLocaleString()}${cacheTip} / 输出 ${r.outputTokens.toLocaleString()}${r.thinkingTokens ? ` / 思考 ${r.thinkingTokens.toLocaleString()}` : ''})">
+        <div class="tok-row" style="--node-color:${color}" title="${t('合计')} ${r.totalTokens.toLocaleString()} tokens (${t('输入')} ${r.inputTokens.toLocaleString()}${cacheTip} / ${t('输出')} ${r.outputTokens.toLocaleString()}${r.thinkingTokens ? ` / ${t('思考')} ${r.thinkingTokens.toLocaleString()}` : ''})">
           <div class="tok-row-top">
             <div class="tok-row-name">
               <span>${escapeAttr(visual.name)}</span>
@@ -2104,7 +2378,7 @@ export function renderTokenPopover() {
           <div class="tok-row-sub">
             <span>${escapeAttr(subParts.join(' · '))}</span>
             ${cacheRate ? `<span>${cacheRate}</span>` : ''}
-            <span>${r.turns} 轮${ttftText ? ` · ${ttftText}` : ''}${durText ? ` · ${durText}` : ''}</span>
+            <span>${r.turns} ${t('轮')}${ttftText ? ` · ${ttftText}` : ''}${durText ? ` · ${durText}` : ''}</span>
           </div>
         </div>
       `;
@@ -2114,14 +2388,15 @@ export function renderTokenPopover() {
   el.tokenPopover.innerHTML = `
     <div class="tok-head">
       <span class="tok-head-title">MODEL TOKEN BREAKDOWN</span>
-      <span class="tok-head-total">${escapeAttr(formatTokenCount(total))} TOK · ${totalTurns} 轮</span>
+      <span class="tok-head-total">${escapeAttr(formatTokenCount(total))} TOK · ${totalTurns} ${t('轮')}</span>
     </div>
     <div class="tok-list">${rowsHtml}</div>
     <div class="tok-foot">
-      <span>按当前会话每轮真实增量累计</span>
-      <button type="button" class="mini-link tok-context-link" data-open-context-tray="1">管理视野与线程 →</button>
+      <span>${t('按当前会话每轮真实增量累计')}</span>
+      <button type="button" class="mini-link tok-context-link" data-open-context-tray="1">${t('管理视野与线程 →')}</button>
     </div>
   `;
+  el.tokenPopover.insertAdjacentHTML('beforeend', `<button type="button" class="mini-link usage-link" data-open-analytics>${t('全员活跃与用量 →')}</button>`);
   el.tokenPopover.querySelector('[data-open-context-tray]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     setTokenPopoverOpen(false);
@@ -2143,7 +2418,7 @@ export function refreshSearchAgentOptions() {
       participants.set(m.senderId, resolveAgentDisplayName(m.senderId, m.senderName));
     }
   }
-  el.timelineSearchAgent.innerHTML = '<option value="">全部成员</option>';
+  el.timelineSearchAgent.innerHTML = `<option value="">${t('全部成员')}</option>`;
   for (const [id, name] of participants) {
     const opt = document.createElement('option');
     opt.value = id;

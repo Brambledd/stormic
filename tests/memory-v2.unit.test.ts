@@ -80,7 +80,7 @@ it('binds real evidence, refuses stale content, ignores quoted instructions', ()
   expect(readEvidence(cwd,ref)).toBeUndefined();
 });
 
-function rooms(canReadMemorySource?: (sessionId: string) => boolean) {
+function rooms(reply = (_prompt: string) => 'done', canReadMemorySource?: (sessionId: string) => boolean) {
   const cwd = temp();
   const agent = { id: 'one', name: 'one', adapter: 'codex', aliases: ['@one'], role: 'review', enabled: true };
   writeFileSync(join(cwd, 'brainstormic.config.json'), JSON.stringify({
@@ -94,8 +94,9 @@ function rooms(canReadMemorySource?: (sessionId: string) => boolean) {
     async *invoke(req) {
       calls.push(req);
       yield { type: 'session_init', sessionId: req.sessionId ?? 'thread-' + calls.length };
-      yield { type: 'text_delta', text: 'done' };
-      yield { type: 'done', finalText: 'done' };
+      const text = reply(req.prompt);
+      yield { type: 'text_delta', text };
+      yield { type: 'done', finalText: text };
     },
   };
   const open = (existingSession?: SessionRecord) => new BrainstormRoom({
@@ -153,6 +154,69 @@ it('drops optional HTTP recall before protected constraints or the current task'
   expect(text).not.toContain(initial.content);
 });
 
+it('fits oversized drafts and the final summary before persisting, merging and replaying', async () => {
+  const lengths = [1037, 1350, 954, 1000];
+  const drafts = lengths.map((n, i) => String(i).repeat(n - 1) + '尾');
+  const final = '## 已定结论与共识\n- 已选 A #1\n## 关键文件与变更\n' + '长'.repeat(3000) +
+    '\n## 已排除方案与避坑约束\n- 禁止推送 #6\n## 未决事项与下一步\n- 复核 #8';
+  const { calls, open, store } = rooms(prompt => {
+    const index = prompt.match(/里程碑压缩草稿 (\d)\/4/)?.[1];
+    if (index) return drafts[Number(index) - 1]!;
+    return prompt.includes('请合并已有里程碑') ? final : 'done';
+  });
+  const room = open();
+  for (let i = 0; i < 4; i++) await room.sendUserMessage('@one ' + '议'.repeat(20000));
+  expect(room.getNativeSessionSummaries().one?.bound).toBe(true);
+  const result = await room.compactSession('one');
+  expect(result?.upToSeq).toBe(8);
+  expect(calls).toHaveLength(9);
+  const recorded = room.getMessages().filter(m => m.meta?.compactionOutput);
+  expect(recorded).toHaveLength(5);
+  for (const [i, draft] of recorded.slice(0, 4).entries()) {
+    expect(draft.content.length).toBeLessThanOrEqual(1000);
+    expect(draft.content.endsWith('尾')).toBe(true);
+    expect(calls.at(-1)?.prompt).toContain(draft.content);
+    if (lengths[i]! > 1000) expect(draft.meta?.compactionOriginalChars).toBe(lengths[i]);
+    else expect(draft.content).toBe(drafts[i]);
+  }
+  expect(result!.summary.length).toBeLessThanOrEqual(1200);
+  expect(result!.summary).toMatch(/已选 A #1.*禁止推送 #6.*复核 #8/s);
+  expect(recorded.at(-1)?.content).toBe(result!.summary);
+  expect(recorded.at(-1)?.meta?.compactionOriginalChars).toBe(final.length);
+  expect(room.getNativeSessionSummaries()).toEqual({});
+  const restored = open(store.loadSession(room.sessionId)!);
+  expect(restored.getCompaction()?.id).toBe(result?.id);
+  await restored.sendUserMessage('@one 继续');
+  expect(calls.at(-1)?.prompt).toContain('前序阶段里程碑压缩摘要');
+  expect(calls.at(-1)?.prompt).toContain(result!.summary);
+  expect(calls.at(-1)?.prompt).not.toContain('议'.repeat(100));
+});
+
+it('fits a single oversized final answer without turning a clipped decision into a memory candidate', async () => {
+  const { cwd, calls, open, store } = rooms(prompt => prompt.includes('请合并已有里程碑')
+    ? '## 已定结论与共识\n- 必须' + '字'.repeat(5000) + ' #1' : 'done');
+  const room = open();
+  await room.sendUserMessage('@one 检查');
+  const result = await room.compactSession('one');
+  expect(result!.summary).toMatch(/必须.*….*#1/);
+  expect(result!.summary.length).toBeLessThanOrEqual(1200);
+  expect(calls).toHaveLength(2);
+  expect(readMemories(cwd).list(root)).toHaveLength(0);
+  expect(store.loadSession(room.sessionId)?.compaction?.summary).toBe(result!.summary);
+});
+
+it('keeps the original thread and boundary when a model returns no usable summary', async () => {
+  const { open, store } = rooms(prompt => prompt.includes('里程碑压缩草稿') ? '字'.repeat(6000)
+    : prompt.includes('请合并已有里程碑') ? '' : 'done');
+  const room = open();
+  for (let i = 0; i < 2; i++) await room.sendUserMessage('@one ' + '议'.repeat(13000));
+  expect(room.getNativeSessionSummaries().one?.bound).toBe(true);
+  expect(await room.compactSession('one')).toBeNull();
+  const restored = open(store.loadSession(room.sessionId)!);
+  expect(restored.getCompaction()).toBeUndefined();
+  expect(restored.getNativeSessionSummaries().one?.bound).toBe(true);
+});
+
 it('invalidates stale milestones, then verifies a complete restart including the original prefix', async () => {
   const { cwd, calls, open, store } = rooms();
   changeMemory(cwd,root,initial);
@@ -186,7 +250,7 @@ it('matches only relevant files and turns the first bound code note into a revie
 
 it('drops sourced recall and native reuse when the source becomes inaccessible', async () => {
   let allowed = true;
-  const { cwd, calls, open } = rooms(() => allowed);
+  const { cwd, calls, open } = rooms(undefined, () => allowed);
   const source = open();
   await source.sendUserMessage('@one 记住' + initial.content);
   const candidate = readMemories(cwd).list(root)[0]!;

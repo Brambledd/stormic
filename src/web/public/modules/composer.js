@@ -1,9 +1,11 @@
+import { isEnglish, t } from './i18n.js';
 import { openLineageMap } from './lineage-map.js';
 import { scrollController } from './scroll-controller.js';
 import { matchMentionTrigger } from '../mention-trigger.js';
 import { crossRoomQuote, openMail, mailTargets } from './room-mail.js';
-import {
+import { verifierName,
   apiFetch,
+  cancelContextMaintenance,
   COMMAND_ITEMS,
   copyToClipboard,
   EFFORT_LABELS,
@@ -14,8 +16,10 @@ import {
   formatTokenCount,
   getNodeColor,
   getRoomAgents,
+  roomContextPressure,
   isAgentInRoom,
   PERM_META,
+  queueAgentHandoff,
   resetAgentNativeContext,
   scopeKey,
   state,
@@ -50,8 +54,16 @@ export function resizeComposerInput() {
   if (el.msgInput.value) el.msgInput.style.height = `${el.msgInput.scrollHeight}px`;
 }
 
+function safeRenderContextRibbon() {
+  try {
+    hooks.renderContextRibbon();
+  } catch (err) {
+    console.error('Failed to render context ribbon', err);
+  }
+}
+
 export function renderComposerQuote() {
-  hooks.renderContextRibbon();
+  safeRenderContextRibbon();
   if (!el.composerQuote) return;
   const q = state.activeQuote;
   if (!q || state.composerMode !== 'free') {
@@ -59,25 +71,25 @@ export function renderComposerQuote() {
     return;
   }
   const seqStr = q.seq != null ? ` #${String(q.seq).padStart(3, '0')}` : '';
-  el.composerQuoteTitle.textContent = `↩ 引用 ${q.senderName || ''}${seqStr}`.trim();
-  if (q.kind === 'abstraction') el.composerQuoteTitle.textContent = '工作流提炼 · ' + q.sources.length + ' 条回答（按预算分配）';
-  else if (q.kind === 'note') el.composerQuoteTitle.textContent = '递给 ' + q.senderName;
-  else if (q.kind) el.composerQuoteTitle.textContent += q.kind === 'full' ? ' · 完整消息（超预算时截断）' :
-    q.kind === 'receipt' ? ' · 跨室回执' : ' · 用户摘录';
+  el.composerQuoteTitle.textContent = `↩ ${t('引用')} ${q.senderName || ''}${seqStr}`.trim();
+  if (q.kind === 'abstraction') el.composerQuoteTitle.textContent = isEnglish() ? `Workflow extraction · ${q.sources.length} replies (limited by budget)` : '工作流提炼 · ' + q.sources.length + ' 条回答（按预算分配）';
+  else if (q.kind === 'note') el.composerQuoteTitle.textContent = t('递给') + ' ' + q.senderName;
+  else if (q.kind) el.composerQuoteTitle.textContent += q.kind === 'full' ? ' ' + t('· 完整消息（超预算时截断）') :
+    q.kind === 'receipt' ? t(' · 跨室回执') : t(' · 用户摘录');
   const actions = document.getElementById('quote-actions');
   actions.replaceChildren();
   function action(label, run) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = label;
+    button.textContent = t(label);
     button.onclick = run;
     actions.append(button);
   }
-  if (q.origin) action('定位原文', () => visitRoom(q.origin, () => locateMessage(q.origin.messageId)));
-  else if (q.messageId && q.kind !== 'receipt') action('定位原文', () => locateMessage(q.messageId));
+  if (q.origin) action(t('定位原文'), () => visitRoom(q.origin, () => locateMessage(q.origin.messageId)));
+  else if (q.messageId && q.kind !== 'receipt') action(t('定位原文'), () => locateMessage(q.messageId));
   if (q.expectedAgentId) {
-    el.composerQuoteTitle.textContent += q.expectedTurnId ? ' · 本轮纸条' : ' · 定向';
-    action('转为普通追问', () => {
+    el.composerQuoteTitle.textContent += q.expectedTurnId ? t(' · 本轮纸条') : t(' · 定向');
+    action(t('转为普通追问'), () => {
       if (q.kind === 'note') { clearComposerQuote(); updatePrimaryButton(); return; }
       delete q.expectedAgentId;
       delete q.expectedTurnId;
@@ -85,10 +97,10 @@ export function renderComposerQuote() {
       updatePrimaryButton();
     });
     for (const [label, intent] of Object.entries({
-      找漏洞: '请找出这段观点的漏洞和反例。', 给替代方案: '请给出替代方案并说明取舍。',
-      验证可行性: '请评估可行性并列出验证步骤。', 补充: '请补充遗漏的关键点。',
+      找漏洞: t('请找出这段观点的漏洞和反例。'), 给替代方案: t('请给出替代方案并说明取舍。'),
+      验证可行性: t('请评估可行性并列出验证步骤。'), 补充: t('请补充遗漏的关键点。'),
     })) action(label, () => {
-      el.msgInput.value += (/\s$/.test(el.msgInput.value) ? '' : ' ') + intent;
+      el.msgInput.value += (/\s$/.test(el.msgInput.value) ? '' : ' ') + t(intent);
       resizeComposerInput();
       updatePrimaryButton();
       el.msgInput.focus();
@@ -103,10 +115,10 @@ export function renderComposerQuote() {
 export function setComposerQuote(quote) {
   if (quote && (state.activeQuote || state.composerMode !== 'free')) {
     const effects = [
-      state.composerMode !== 'free' && '切回普通消息',
-      state.activeQuote && '替换已有引用',
+      state.composerMode !== 'free' && t('切回普通消息'),
+      state.activeQuote && t('替换已有引用'),
     ].filter(Boolean);
-    if (!window.confirm('引用这段内容将' + effects.join('并') + '，继续吗？')) return false;
+    if (!window.confirm(t('引用这段内容将') + effects.join(t('并')) + t('，继续吗？'))) return false;
     setComposerMode('free', false);
   }
   state.activeQuote = quote || null;
@@ -145,7 +157,7 @@ export function locateMessage(id) {
   const message = state.messages.find(m => m.id === id);
   if (message) scrollController.revealMessage?.(message.seq);
   const card = el.timeline.querySelector('[data-msg-id="' + CSS.escape(id) + '"]');
-  if (!card) return toast('原消息已失效，请重新选择');
+  if (!card) return toast(t('原消息已失效，请重新选择'));
   card.showFullReplies?.();
   card.classList.add('density-open', 'search-active');
   setTimeout(() => card.classList.remove('search-active'), 2000);
@@ -156,13 +168,13 @@ export function locateMessage(id) {
 // may consume the action, after the destination has restored its own draft.
 let pendingVisit;
 export async function visitRoom({ workspaceId, sessionId }, onRestore) {
-  if (pendingVisit) return toast('正在切换讨论室，请稍候。');
+  if (pendingVisit) return toast(t('正在切换讨论室，请稍候。'));
   const visit = { key: scopeKey(workspaceId, sessionId), epoch: state.epoch + 1, onRestore };
   pendingVisit = visit;
   visit.timer = setTimeout(() => {
     if (pendingVisit !== visit) return;
     pendingVisit = null;
-    toast('切换讨论室超时，请重试。', 'error');
+    toast(t('切换讨论室超时，请重试。'), 'error');
   }, 15000);
   try {
     await apiFetch('/api/sessions/' + encodeURIComponent(sessionId) + '/load', {
@@ -180,8 +192,8 @@ export function quoteInRoom(quote, workspaceId, sessionId) {
   const workspace = workspaceId === state.workspaceId ? '' : (state.workspaceDisplayPath || state.workspaceName) + ' · ';
   const draft = crossRoomQuote(quote, state.sessionId, workspace + state.sessionTitle);
   return visitRoom({ workspaceId, sessionId }, () => {
-    if (state.strictBlind) return toast('严格盲发期间暂停跨室引用。');
-    if (!state.executionAvailable || state.workspaceAvailability !== 'ready') return toast('目标讨论室已不可用。');
+    if (state.strictBlind) return toast(t('严格盲发期间暂停跨室引用。'));
+    if (!state.executionAvailable || state.workspaceAvailability !== 'ready') return toast(t('目标讨论室已不可用。'));
     if (setComposerQuote(draft)) setComposerMode('free');
   });
 }
@@ -192,7 +204,7 @@ export function restoreSessionDraft(key) {
   state.draftsBySession.delete(key);
   el.msgInput.value = saved?.text ?? '';
   state.activeQuote = saved?.quote ?? null;
-  state.voteOptions = [...(saved?.options ?? ['方案 A', '方案 B'])];
+  state.voteOptions = [...(saved?.options ?? [t('方案 A'), t('方案 B')])];
   el.voteOptionInput.value = saved?.pendingOption ?? '';
   el.rtRounds.value = saved?.rounds ?? '1';
   el.rtStrict.checked = saved?.strict ?? false;
@@ -232,7 +244,7 @@ export function insertIntoComposer(handle, { focus = true } = {}) {
     el.msgInput.setSelectionRange(len, len);
   }
   updatePrimaryButton();
-  hooks.renderContextRibbon();
+  safeRenderContextRibbon();
 }
 
 export function closeAllPopovers(restoreFocus = false) {
@@ -285,26 +297,26 @@ export function renderMembersPopover() {
 
   el.membersPopover.innerHTML = `
     <div class="picker-head">
-      <span class="picker-title">编辑本讨论室智能体</span>
+      <span class="picker-title">${t('编辑本讨论室智能体')}</span>
       <span>${roomAgents.length}/${allAgents.length}</span>
     </div>
     <div class="picker-list" id="members-popover-list"></div>
     ${
       protocolLocked
-        ? '<div class="picker-note">圆桌或投票协议进行中，暂不可增减成员</div>'
+        ? `<div class="picker-note">${t('圆桌或投票协议进行中，暂不可增减成员')}</div>`
         : ''
     }
     <div class="picker-foot">
-      <button type="button" class="mini-link" id="btn-members-manage">管理 / 新建智能体…</button>
+      <button type="button" class="mini-link" id="btn-members-manage">${t('管理 / 新建智能体…')}</button>
       <div class="picker-foot-actions">
-        <button type="button" class="mini-link" id="btn-members-close">完成</button>
+        <button type="button" class="mini-link" id="btn-members-close">${t('完成')}</button>
       </div>
     </div>
   `;
 
   const listEl = el.membersPopover.querySelector('#members-popover-list');
   if (allAgents.length === 0) {
-    listEl.innerHTML = '<div class="picker-empty">暂无可用智能体，请先在下方新建或连接</div>';
+    listEl.innerHTML = `<div class="picker-empty">${t('暂无可用智能体，请先在下方新建或连接')}</div>`;
   } else {
     for (const agent of allAgents) {
       const visual = resolveAgentVisual(agent.id);
@@ -313,9 +325,8 @@ export function renderMembersPopover() {
       const locked = protocolLocked || (checked && agentBusy);
       const nativeInfo = state.nativeSessions?.[agent.id];
       const nativeBound = Boolean(nativeInfo?.bound);
-      const nativeHeavy = (nativeInfo?.cumulativeTokens || 0) >= 500_000;
       const nativeTip = nativeInfo?.cumulativeTokens
-        ? `（当前线程累计 ${formatTokenCount(nativeInfo.cumulativeTokens)}）`
+        ? `${isEnglish() ? ' (thread total ' : '（当前线程累计 '}${formatTokenCount(nativeInfo.cumulativeTokens)}${isEnglish() ? ')' : '）'}`
         : '';
 
       const row = document.createElement('div');
@@ -327,13 +338,13 @@ export function renderMembersPopover() {
           <span class="picker-row-name">${escapeAttr(visual.name)}</span>
           <span class="picker-row-meta">${escapeAttr(agent.model || agent.adapter)}</span>
         </label>
-        ${agentBusy ? '<span class="picker-row-tag">思考中</span>' : ''}
+        ${agentBusy ? `<span class="picker-row-tag">${t('思考中')}</span>` : ''}
         ${
           nativeBound && !agentBusy
-            ? `<button type="button" class="picker-row-config picker-row-reset ${nativeHeavy ? 'is-heavy' : ''}" title="重置 ${escapeAttr(visual.name)} 原生上下文${escapeAttr(nativeTip)}，下轮轻装开启新线程" aria-label="重置 ${escapeAttr(visual.name)} 原生上下文"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>`
+            ? `<button type="button" class="picker-row-config picker-row-reset" title="${isEnglish() ? 'Reset native context for ' + escapeAttr(visual.name) : `重置 ${escapeAttr(visual.name)} 原生上下文`}${escapeAttr(nativeTip)}${t('，下轮轻装开启新线程')}" aria-label="${isEnglish() ? 'Reset native context for ' + escapeAttr(visual.name) : `重置 ${escapeAttr(visual.name)} 原生上下文`}"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>`
             : ''
         }
-        <button type="button" class="picker-row-config" data-act="config" title="配置 ${escapeAttr(visual.name)}" aria-label="配置 ${escapeAttr(visual.name)}">
+        <button type="button" class="picker-row-config" data-act="config" title="${t('配置')} ${escapeAttr(visual.name)}" aria-label="${t('配置')} ${escapeAttr(visual.name)}">
           <svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg>
         </button>
       `;
@@ -404,8 +415,8 @@ function getMentionCandidates(query) {
           {
             id: '__all__',
             handle: '@all',
-            name: '全体成员',
-            desc: '同时唤醒当前讨论室所有成员并行脑暴',
+            name: t('全体成员'),
+            desc: t('同时唤醒当前讨论室所有成员并行脑暴'),
             color: '#755e44',
             enabled: true,
           },
@@ -438,9 +449,9 @@ function renderMentionPopover(query) {
     ...items,
     {
       id: '__edit_members__',
-      handle: hasGlobal ? '✎ 编辑智能体' : '+ 添加智能体',
-      name: hasGlobal ? '调整本室成员' : '本地 CLI',
-      desc: hasGlobal ? '从全局智能体库添加或移出本讨论室' : '选择本机已安装的命令行工具',
+      handle: hasGlobal ? t('✎ 编辑智能体') : t('+ 添加智能体'),
+      name: hasGlobal ? t('调整本室成员') : t('本地 CLI'),
+      desc: hasGlobal ? t('从全局智能体库添加或移出本讨论室') : t('选择本机已安装的命令行工具'),
       color: '#755e44',
       enabled: true,
     },
@@ -449,7 +460,7 @@ function renderMentionPopover(query) {
   state.activePopover = 'mention';
   state.popoverIndex = Math.max(0, Math.min(state.popoverIndex, fullItems.length - 1));
 
-  el.mentionPopover.innerHTML = `<div class="pop-head">选择本室成员 · ↑↓ 切换，回车插入</div>`;
+  el.mentionPopover.innerHTML = `<div class="pop-head">${t('选择本室成员 · ↑↓ 切换，回车插入')}</div>`;
   fullItems.forEach((item, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -463,7 +474,7 @@ function renderMentionPopover(query) {
         </div>
         <div class="pop-item-sub">${escapeAttr(item.desc)}</div>
       </div>
-      <span class="pop-item-tag">${item.id === '__edit_members__' ? '编排' : '在室'}</span>
+      <span class="pop-item-tag">${item.id === '__edit_members__' ? t('编排') : t('在室')}</span>
     `;
     btn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -488,7 +499,7 @@ export function openEffortPopover(agent) {
   const options = effortOptions(agent.adapter, agent.model);
   const cur = agent.reasoningEffort || 'auto';
   el.effortPopover.dataset.agentId = agent.id;
-  el.effortPopover.innerHTML = `<div class="pop-head">${escapeAttr(agent.name)} · 下轮生效</div>`;
+  el.effortPopover.innerHTML = `<div class="pop-head">${escapeAttr(agent.name)} ${t('· 下轮生效')}</div>`;
   if (agent.adapter === 'codex') {
     const speed = document.createElement('div');
     speed.id = 'effort-codex-speed';
@@ -499,7 +510,7 @@ export function openEffortPopover(agent) {
       }));
     el.effortPopover.appendChild(speed);
   }
-  el.effortPopover.insertAdjacentHTML('beforeend', '<div class="pop-head">思考强度</div>');
+  el.effortPopover.insertAdjacentHTML('beforeend', '<div class="pop-head">' + t('思考强度') + '</div>');
 
   for (const eff of options) {
     const btn = document.createElement('button');
@@ -507,9 +518,9 @@ export function openEffortPopover(agent) {
     btn.className = `pop-item ${eff === cur ? 'selected' : ''}`;
     btn.innerHTML = `
       <div class="pop-item-main">
-        <div class="pop-item-title">${escapeAttr(EFFORT_LABELS[eff] || eff.toUpperCase())}</div>
+        <div class="pop-item-title">${escapeAttr(t(EFFORT_LABELS[eff]) || eff.toUpperCase())}</div>
       </div>
-      <span class="pop-item-tag">${eff === cur ? '当前' : ''}</span>
+      <span class="pop-item-tag">${eff === cur ? t('当前') : ''}</span>
     `;
     btn.addEventListener('click', async () => {
       closeAllPopovers();
@@ -539,7 +550,7 @@ export function openHealthPopover(agent, issue, callbacks = {}) {
 
   const head = document.createElement('div');
   head.className = 'pop-head';
-  head.textContent = `${agent.name} · ${issue.severity === 'error' ? 'CLI 连接异常' : '步间能力待完善'}`;
+  head.textContent = `${agent.name} · ${issue.severity === 'error' ? t('CLI 连接异常') : t('步间能力待完善')}`;
   el.healthPopover.appendChild(head);
 
   const msg = document.createElement('div');
@@ -567,42 +578,42 @@ export function openHealthPopover(agent, issue, callbacks = {}) {
   };
 
   if (issue.kind === 'cli-error') {
-    addBtn('配置路径 / 浏览 CLI', true, () => {
+    addBtn(t('配置路径 / 浏览 CLI'), true, () => {
       closeAllPopovers();
       void hooks.openNodeStudio(agent.id);
     });
-    addBtn('重新检测', false, async () => {
+    addBtn(t('重新检测'), false, async () => {
       closeAllPopovers();
       await callbacks.onRunDoctor?.();
     });
   } else if (issue.kind === 'hook-install') {
-    addBtn('一键配置 Hook', true, async () => {
+    addBtn(t('一键配置 Hook'), true, async () => {
       await callbacks.onInstallHook?.();
       closeAllPopovers();
     });
-    addBtn('打开智能体配置', false, () => {
+    addBtn(t('打开智能体配置'), false, () => {
       closeAllPopovers();
       void hooks.openNodeStudio(agent.id);
     });
   } else if (issue.kind === 'codex-trust') {
-    addBtn('复制授权命令', true, async () => {
+    addBtn(t('复制授权命令'), true, async () => {
       await copyToClipboard(
         'codex exec --trust --skip-git-repo-check "ok"',
-        '已复制授权命令，请在当前工作区终端运行一次后点「重新检测」',
+        t('已复制授权命令，请在当前工作区终端运行一次后点「重新检测」'),
       );
     });
-    addBtn('重新检测', false, async () => {
+    addBtn(t('重新检测'), false, async () => {
       closeAllPopovers();
       await callbacks.onRunDoctor?.();
     });
   } else if (issue.kind === 'agy-enable') {
-    addBtn('复制启用命令', true, async () => {
+    addBtn(t('复制启用命令'), true, async () => {
       await copyToClipboard(
         issue.command,
-        '已复制启用命令，请在终端运行后点「重新检测」',
+        t('已复制启用命令，请在终端运行后点「重新检测」'),
       );
     });
-    addBtn('重新检测', false, async () => {
+    addBtn(t('重新检测'), false, async () => {
       closeAllPopovers();
       await callbacks.onRunDoctor?.();
     });
@@ -646,13 +657,14 @@ const commandSearch = document.getElementById('command-search');
 const commandResults = document.getElementById('command-results');
 
 function getCommandCandidates(query) {
+  const commands = COMMAND_ITEMS.map(item => ({ ...item, title: t(item.title), desc: t(item.desc), group: t(item.group) }));
   const q = query.trim().replace(/^\//, '').toLowerCase();
-  if (!q) return COMMAND_ITEMS;
-  const exact = COMMAND_ITEMS.find(item => item.cmd === '/' + q);
+  if (!q) return commands;
+  const exact = commands.find(item => item.cmd === '/' + q);
   if (exact) return [exact];
-  const matches = COMMAND_ITEMS.filter(item =>
-    item.cmd.includes(q) || item.title.toLowerCase().includes(q) || item.group.includes(q));
-  return matches.length ? matches : COMMAND_ITEMS.filter(item => item.desc.toLowerCase().includes(q));
+  const matches = commands.filter(item =>
+    item.cmd.includes(q) || item.title.toLowerCase().includes(q) || item.group.toLowerCase().includes(q));
+  return matches.length ? matches : commands.filter(item => item.desc.toLowerCase().includes(q));
 }
 
 function renderCommandPopover(query = '', mode = 'command') {
@@ -660,7 +672,7 @@ function renderCommandPopover(query = '', mode = 'command') {
   const searching = mode === 'catalog';
   const items = rooms
     ? mailTargets().filter(s => s.label.toLowerCase().includes(query.toLowerCase()))
-        .map(s => ({ to: s.id, cmd: '#', title: s.label, desc: '打开跨室消息，确认后发送' }))
+        .map(s => ({ to: s.id, cmd: '#', title: s.label, desc: t('打开跨室消息，确认后发送') }))
     : getCommandCandidates(query);
   if (!items.length && !searching) {
     closeAllPopovers();
@@ -671,10 +683,10 @@ function renderCommandPopover(query = '', mode = 'command') {
   state.popoverIndex = 0;
   commandSearch.hidden = !searching;
   commandResults.replaceChildren();
-  if (!items.length) commandResults.textContent = '没有匹配的能力';
+  if (!items.length) commandResults.textContent = t('没有匹配的能力');
   let group;
   items.forEach((item, idx) => {
-    const label = rooms ? '同工作区讨论室' : item.group;
+    const label = rooms ? t('同工作区讨论室') : item.group;
     if (group !== label) {
       group = label;
       const heading = document.createElement('div');
@@ -721,7 +733,7 @@ function navigateChoices(e, list) {
     e.preventDefault();
     if (editMembers && buttons.length === 1) {
       closeAllPopovers();
-      toast('未找到匹配的智能体，已保留输入');
+      toast(t('未找到匹配的智能体，已保留输入'));
       return;
     }
     const bounds = list.getBoundingClientRect();
@@ -820,17 +832,17 @@ function openPermPopover() {
   closeAllPopovers();
   state.activePopover = 'perm';
   const cur = state.config?.permissionMode || 'read-only';
-  el.permPopover.innerHTML = `<div class="pop-head">切换执行权限（下轮即刻生效）</div>`;
+  el.permPopover.innerHTML = `<div class="pop-head">${t('切换执行权限（下轮即刻生效）')}</div>`;
   for (const [mode, meta] of Object.entries(PERM_META)) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `pop-item ${mode === cur ? 'selected' : ''}`;
     btn.innerHTML = `
       <div class="pop-item-main">
-        <div class="pop-item-title">${meta.label} <span style="color:var(--text-muted);font-weight:400">${meta.title}</span></div>
-        <div class="pop-item-sub">${meta.desc}</div>
+        <div class="pop-item-title">${t(meta.label)} <span style="color:var(--text-muted);font-weight:400">${meta.title}</span></div>
+        <div class="pop-item-sub">${t(meta.desc)}</div>
       </div>
-      <span class="pop-item-tag">${mode === cur ? (state.permissionSavePending ? '临时 · 重试保存' : '当前') : ''}</span>
+      <span class="pop-item-tag">${mode === cur ? (state.permissionSavePending ? t('临时 · 重试保存') : t('当前')) : ''}</span>
     `;
     btn.addEventListener('click', async () => {
       closeAllPopovers();
@@ -854,11 +866,11 @@ function openVerifyPopover() {
   closeAllPopovers();
   state.activePopover = 'verify';
   const verifiers = state.verifiers || [];
-  el.verifyPopover.innerHTML = `<div class="pop-head">选择客观验证器（仅白名单/探测命令）</div>`;
+  el.verifyPopover.innerHTML = `<div class="pop-head">${t('选择客观验证器（仅白名单/探测命令）')}</div>`;
   if (verifiers.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'pop-item';
-    empty.innerHTML = `<div class="pop-item-main"><div class="pop-item-title">未探测到验证命令</div><div class="pop-item-sub">可在 config.json 的 verifiers 字段自定义命令</div></div>`;
+    empty.innerHTML = `<div class="pop-item-main"><div class="pop-item-title">${t('未探测到验证命令')}</div><div class="pop-item-sub">${t('可在 config.json 的 verifiers 字段自定义命令')}</div></div>`;
     el.verifyPopover.appendChild(empty);
   } else {
     for (const v of verifiers) {
@@ -867,10 +879,10 @@ function openVerifyPopover() {
       btn.className = 'pop-item';
       btn.innerHTML = `
         <div class="pop-item-main">
-          <div class="pop-item-title">${escapeAttr(v.name)}</div>
+          <div class="pop-item-title">${escapeAttr(verifierName(v))}</div>
           <div class="pop-item-sub"><code>${escapeAttr(v.command)}</code></div>
         </div>
-        <span class="pop-item-tag">${v.source === 'config' ? '已配置' : '自动探测'}</span>
+        <span class="pop-item-tag">${v.source === 'config' ? t('已配置') : t('自动探测')}</span>
       `;
       btn.addEventListener('click', async () => {
         closeAllPopovers();
@@ -892,28 +904,42 @@ function openVerifyPopover() {
 const briefDrafts = new Map();
 
 function computeContextTrayMetrics() {
-  const latest = (state.messages || []).findLast(m => m.role === 'agent' && m.meta?.diagnostics?.promptSummary);
-  const compacted = latest && (latest.seq <= (state.compaction?.upToSeq || 0) ||
-    state.messages.findLast(m => m.phase === 'session:compaction')?.seq > latest.seq);
-  const summary = compacted ? null : latest?.meta?.diagnostics?.promptSummary;
-  const sample = summary?.windowSample || null;
-  const ratio = sample && sample.windowTokens > 0 ? sample.usedTokens / sample.windowTokens : 0;
-  const dropped = summary?.droppedMessages || 0;
+  const pressure = roomContextPressure();
+  const lastOutput = state.messages.findLast(m => m.meta?.compactionOutput || m.phase === 'session:compaction');
+  const fallbackUnfinished = !state.isBusy && !pressure.maintenanceRunning
+    ? lastOutput?.phase?.match(/^里程碑压缩草稿 (\d+\/\d+)$/)?.[1]
+    : null;
+  const unfinished = pressure.unfinished || fallbackUnfinished || null;
   const roomAgents = getRoomAgents();
-  const boundThreads = roomAgents
-    .map(agent => {
-      const info = state.nativeSessions?.[agent.id];
-      if (!info?.bound) return null;
-      return {
-        agent,
-        tokens: info.cumulativeTokens || 0,
-        heavy: (info.cumulativeTokens || 0) >= 500_000,
-      };
-    })
-    .filter(Boolean);
-  const hasHeavyThread = boundThreads.some(t => t.heavy);
-  const needsAttention = ratio >= 0.78 || dropped >= 8 || hasHeavyThread;
-  return { latest, summary, sample, ratio, dropped, boundThreads, hasHeavyThread, needsAttention };
+  const healthAgents = Array.isArray(pressure.health?.agents) ? pressure.health.agents : null;
+  const agentCards = healthAgents
+    ? healthAgents.map(a => ({
+        ...a,
+        agent: roomAgents.find(r => r.id === a.agentId) || { id: a.agentId, name: a.agentName },
+      }))
+    : roomAgents
+        .map(agent => {
+          const info = state.nativeSessions?.[agent.id];
+          if (!info?.bound) return null;
+          return {
+            agent,
+            agentId: agent.id,
+            agentName: agent.name,
+            slot: 'primary',
+            bound: true,
+            confidence: 'unknown',
+            cumulativeTokens: info.cumulativeTokens || 0,
+            gapCount: 0,
+            recallableGapCount: 0,
+            summarizedGapCount: 0,
+            pendingHandoff: false,
+            autoHandoffImminent: false,
+            canHandoff: false,
+            needsAttention: false,
+          };
+        })
+        .filter(Boolean);
+  return { ...pressure, agentCards, unfinished };
 }
 
 export function renderContextTray() {
@@ -921,18 +947,24 @@ export function renderContextTray() {
   const labelEl = document.getElementById('brief-trigger-label');
   const dotEl = document.getElementById('brief-trigger-dot');
   if (labelEl) {
-    if (metrics.ratio >= 0.78) {
-      labelEl.textContent = `视野 · ${Math.round(metrics.ratio * 100)}%`;
-    } else if (metrics.dropped >= 8 || metrics.hasHeavyThread) {
-      labelEl.textContent = '视野 · 偏重';
+    if (metrics.maintenanceRunning) {
+      labelEl.textContent = isEnglish() ? 'Context · Compacting' : '视野 · 整理中';
+    } else if (metrics.ratio >= 0.78) {
+      labelEl.textContent = `${t('视野')} · ${Math.round(metrics.ratio * 100)}%`;
+    } else if (metrics.attentionReason === 'history' && metrics.dropped > 0) {
+      labelEl.textContent = isEnglish() ? `Context · ${metrics.dropped} omitted` : `视野 · 省略 ${metrics.dropped} 条`;
+    } else if (metrics.attentionReason === 'gaps' && metrics.maxGapCount > 0) {
+      labelEl.textContent = isEnglish() ? `Context · ${metrics.maxGapCount} gaps` : `视野 · 缺口 ${metrics.maxGapCount} 条`;
+    } else if (metrics.needsAttention && metrics.dropped > 0) {
+      labelEl.textContent = isEnglish() ? `Context · ${metrics.dropped} omitted` : `视野 · 省略 ${metrics.dropped} 条`;
     } else if (state.pinnedBrief) {
-      labelEl.textContent = '视野 · 背景';
+      labelEl.textContent = t('视野 · 背景');
     } else {
-      labelEl.textContent = '视野';
+      labelEl.textContent = t('视野');
     }
   }
   if (dotEl) {
-    dotEl.classList.toggle('hidden', !metrics.needsAttention);
+    dotEl.classList.toggle('hidden', !metrics.needsAttention && !metrics.maintenanceRunning);
   }
   if (state.activePopover === 'brief') {
     renderContextTraySections(metrics);
@@ -943,90 +975,201 @@ const trayBrief = document.getElementById('tray-brief');
 const trayContext = document.getElementById('tray-context');
 const memoryToggle = document.getElementById('tray-memory-toggle');
 const compactButton = document.getElementById('tray-compact');
+const cancelMaintenanceButton = document.getElementById('tray-cancel-maintenance');
 
 function renderBriefPreview() {
   const draft = briefDrafts.get(scopeKey());
   const text = (draft ?? state.pinnedBrief ?? '').trim().replace(/\s+/g, ' ');
   const preview = text.length > 46 ? text.slice(0, 46) + '…' : text;
   document.getElementById('tray-brief-preview').textContent =
-    draft !== undefined ? '未保存 · ' + (preview || '空白') : preview || '未设置';
+    draft !== undefined ? t('未保存 · ') + (preview || t('空白')) : preview || t('未设置');
 }
 
 function renderContextTraySections(metrics = computeContextTrayMetrics()) {
   renderBriefPreview();
   const pm = state.projectMemory;
   const enabled = pm?.enabled !== false;
-  const scope = state.executionRootId === 'primary' ? '主目录共享' : '仅当前工作树';
-  document.getElementById('tray-memory-label').textContent = '项目记忆 · ' + scope +
-    (pm?.content?.trim() ? ' · 已加载手写规范' : '');
+  const scope = state.executionRootId === 'primary' ? t('主目录共享') : t('仅当前工作树');
+  document.getElementById('tray-memory-label').textContent = t('项目记忆') + ' · ' + scope +
+    (pm?.content?.trim() ? t(' · 已加载手写规范') : '');
   memoryToggle.disabled = state.strictBlind || memoryToggle.hasAttribute('aria-busy');
   memoryToggle.classList.toggle('is-on', enabled && !state.strictBlind);
   memoryToggle.setAttribute('aria-pressed', String(enabled && !state.strictBlind));
-  memoryToggle.textContent = state.strictBlind ? '盲发期暂停' : enabled ? '已开启' : '已关闭';
+  memoryToggle.textContent = state.strictBlind ? t('盲发期暂停') : enabled ? t('已开启') : t('已关闭');
 
+  const history = metrics.health?.history || null;
   const label = document.getElementById('tray-context-label');
   const percent = Math.round(metrics.ratio * 100) + '%';
   const notices = [];
-  if (metrics.dropped) notices.push(`上轮省略 ${metrics.dropped} 条`);
-  if (metrics.ratio >= 0.78) notices.push(`窗口占用 ${percent}`);
-  if (metrics.hasHeavyThread) notices.push('成员线程偏重');
-  label.textContent = notices.length ? notices.join(' · ') : '上下文详情';
-  label.classList.toggle('is-warn', metrics.needsAttention);
-  compactButton.disabled = state.isBusy || !state.messages.length || state.strictBlind;
-  const parts = [`共 ${state.messages.length} 条消息`];
-  if (metrics.sample?.windowTokens > 0) {
-    parts.push(`占用 ${percent}（${formatTokenCount(metrics.sample.usedTokens)} / ${formatTokenCount(metrics.sample.windowTokens)}）`);
+  if (metrics.maintenanceRunning) {
+    notices.push(t('后台整理历史中…'));
   }
-  if (state.compaction?.upToSeq) parts.push(`已压缩至 #${state.compaction.upToSeq}`);
-  if (metrics.dropped) parts.push('可用 /recall 按序号补读');
+  if (metrics.ratio >= 0.78) notices.push(`${t('窗口占用')} ${percent}`);
+  if (metrics.dropped > 0) {
+    notices.push(isEnglish() ? `New thread omits ${metrics.dropped}` : `新线程预计省略 ${metrics.dropped} 条`);
+  }
+  if (metrics.maxGapCount >= 8) {
+    notices.push(isEnglish() ? `${metrics.maxGapCount} history gaps` : `成员历史缺口 ${metrics.maxGapCount} 条`);
+  }
+  if (metrics.unfinished) notices.push(isEnglish()
+    ? `Last compaction incomplete (draft ${metrics.unfinished})`
+    : `上次压缩未完成（草稿 ${metrics.unfinished}）`);
+  label.textContent = notices.length ? notices.join(' · ') : t('上下文健康');
+  label.classList.toggle('is-warn', metrics.needsAttention);
+
+  if (cancelMaintenanceButton) {
+    cancelMaintenanceButton.classList.toggle('hidden', !metrics.maintenanceRunning);
+  }
+  compactButton.disabled = state.isBusy || !state.messages.length || state.strictBlind;
+
+  const parts = [];
+  const totalCount = history ? history.totalMessages : state.messages.length;
+  parts.push(isEnglish() ? `${totalCount} messages` : `共 ${totalCount} 条消息`);
+  if (history && history.lastCompactedSeq > 0) {
+    parts.push(`${t('里程碑截至')} #${history.lastCompactedSeq}`);
+  } else if (state.compaction?.upToSeq) {
+    parts.push(`${t('里程碑截至')} #${state.compaction.upToSeq}`);
+  } else {
+    parts.push(t('尚未生成里程碑'));
+  }
+  if (history) {
+    const histPct = Math.round(history.budgetUsageRatio * 100);
+    parts.push(isEnglish() ? `Uncompacted ${histPct}% of budget` : `未压缩占预算 ${histPct}%`);
+    if (history.projectedDropped > 0) {
+      parts.push(isEnglish() ? `Cold start omits ${history.projectedDropped}` : `新线程预计省略 ${history.projectedDropped} 条`);
+    }
+    if (history.autoCompactPausedReason) {
+      parts.push(history.autoCompactPausedReason);
+    } else if (history.autoCompactEnabled) {
+      parts.push(t('自动后台整理已开启'));
+    }
+  } else if (metrics.sample?.windowTokens > 0) {
+    parts.push(`${t('占用')} ${percent}（${formatTokenCount(metrics.sample.usedTokens)} / ${formatTokenCount(metrics.sample.windowTokens)}）`);
+  }
   document.getElementById('tray-window-meta').textContent = parts.join(' · ');
 
   const thrSec = document.getElementById('tray-threads-sec');
   thrSec.replaceChildren();
-  if (!metrics.boundThreads.length) return;
+  if (!metrics.agentCards.length) return;
   const thrHead = document.createElement('div');
   thrHead.className = 'tray-sec-head';
   const thrTitle = document.createElement('span');
   thrTitle.className = 'tray-sec-title';
-  thrTitle.textContent = '成员原生线程';
+  thrTitle.textContent = t('成员原生线程');
   thrHead.append(thrTitle);
   thrSec.append(thrHead);
 
   const list = document.createElement('div');
   list.className = 'tray-thread-list';
-  for (const item of metrics.boundThreads) {
-    const visual = resolveAgentVisual(item.agent.id);
-    const row = document.createElement('div');
-    row.className = 'tray-thread-row';
+  for (const item of metrics.agentCards) {
+    const visual = resolveAgentVisual(item.agentId);
+    const card = document.createElement('div');
+    card.className = 'tray-thread-card' + (item.needsAttention ? ' is-warn' : '');
+
+    const topRow = document.createElement('div');
+    topRow.className = 'tray-thread-row';
     const left = document.createElement('span');
     left.className = 'tray-thread-name';
     const dot = document.createElement('span');
     dot.className = 'led';
     dot.style.background = visual.color;
     const nameSpan = document.createElement('span');
-    nameSpan.textContent = visual.name;
-    const tokSpan = document.createElement('span');
-    tokSpan.className = `tray-thread-tok ${item.heavy ? 'is-warn' : ''}`;
-    tokSpan.textContent = item.tokens > 0 ? `累计 ${formatTokenCount(item.tokens)}` : '已续聊';
-    left.append(dot, nameSpan, tokSpan);
+    nameSpan.textContent = visual.name + (item.slot === 'observer' ? ` (${t('旁观')})` : '');
+    left.append(dot, nameSpan);
 
-    const resetBtn = document.createElement('button');
-    resetBtn.type = 'button';
-    resetBtn.className = 'mini-link';
-    resetBtn.textContent = '重开线程';
-    resetBtn.disabled = state.activeTurns.has(item.agent.id);
-    resetBtn.addEventListener('click', async () => {
-      resetBtn.disabled = true;
-      try {
-        await resetAgentNativeContext(item.agent.id, visual.name);
-        renderContextTray();
-      } catch (err) {
-        resetBtn.disabled = false;
-        toast(err.message, 'error');
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'tray-thread-status';
+    if (item.confidence === 'measured' && typeof item.usageRatio === 'number') {
+      const pct = Math.round(item.usageRatio * 100);
+      statusBadge.textContent = `${pct}%`;
+      if (item.usageRatio >= 0.78) statusBadge.classList.add('is-warn');
+    } else if (item.bound) {
+      statusBadge.textContent = t('未知');
+      statusBadge.classList.add('is-unknown');
+      statusBadge.title = t('该成员暂无可靠窗口采样');
+    } else {
+      statusBadge.textContent = t('未建线程');
+      statusBadge.classList.add('is-unknown');
+    }
+    topRow.append(left, statusBadge);
+    card.append(topRow);
+
+    if (item.confidence === 'measured' && typeof item.usageRatio === 'number') {
+      const barWrap = document.createElement('div');
+      barWrap.className = 'tray-thread-bar';
+      const fill = document.createElement('div');
+      fill.className = 'tray-thread-bar-fill' + (item.usageRatio >= 0.85 ? ' is-danger' : item.usageRatio >= 0.78 ? ' is-warn' : '');
+      fill.style.width = `${Math.min(100, Math.max(2, Math.round(item.usageRatio * 100)))}%`;
+      barWrap.append(fill);
+      card.append(barWrap);
+    }
+
+    const metaRow = document.createElement('div');
+    metaRow.className = 'tray-thread-meta-row';
+    const detailBits = [];
+    if (item.confidence === 'measured' && item.windowTokens > 0) {
+      detailBits.push(`${formatTokenCount(item.usedTokens)} / ${formatTokenCount(item.windowTokens)}`);
+    } else if (item.bound) {
+      detailBits.push(t('暂无窗口采样'));
+    }
+    if (item.cumulativeTokens > 0) {
+      detailBits.push(`${t('累计')} ${formatTokenCount(item.cumulativeTokens)}`);
+    }
+    if (item.gapCount > 0) {
+      detailBits.push(isEnglish() ? `${item.gapCount} history gaps` : `历史缺口 ${item.gapCount} 条`);
+    } else if (item.summarizedGapCount > 0) {
+      detailBits.push(isEnglish() ? `${item.summarizedGapCount} summarized` : `已摘要覆盖 ${item.summarizedGapCount} 条`);
+    }
+    if (item.pendingHandoff) {
+      detailBits.push(item.autoHandoffImminent ? t('下轮自动交接') : t('已预约下轮交接'));
+    }
+    const detailSpan = document.createElement('span');
+    detailSpan.className = 'tray-thread-tok' + (item.gapCount >= 8 ? ' is-warn' : '');
+    detailSpan.textContent = detailBits.join(' · ') || t('就绪');
+    metaRow.append(detailSpan);
+
+    const actions = document.createElement('span');
+    actions.className = 'tray-thread-actions';
+    if (item.slot === 'primary' && item.bound) {
+      if (item.canHandoff) {
+        const handoffBtn = document.createElement('button');
+        handoffBtn.type = 'button';
+        handoffBtn.className = 'mini-link';
+        const queued = Boolean(item.pendingHandoff && !item.autoHandoffImminent);
+        handoffBtn.textContent = queued ? t('取消交接') : t('交接线程');
+        handoffBtn.disabled = state.activeTurns.has(item.agentId);
+        handoffBtn.addEventListener('click', async () => {
+          handoffBtn.disabled = true;
+          try {
+            await queueAgentHandoff(item.agentId, visual.name, !queued);
+            renderContextTray();
+          } catch (err) {
+            handoffBtn.disabled = false;
+            toast(err.message, 'error');
+          }
+        });
+        actions.append(handoffBtn);
       }
-    });
-    row.append(left, resetBtn);
-    list.append(row);
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'mini-link';
+      resetBtn.textContent = t('重开线程');
+      resetBtn.disabled = state.activeTurns.has(item.agentId);
+      resetBtn.addEventListener('click', async () => {
+        resetBtn.disabled = true;
+        try {
+          await resetAgentNativeContext(item.agentId, visual.name);
+          renderContextTray();
+        } catch (err) {
+          resetBtn.disabled = false;
+          toast(err.message, 'error');
+        }
+      });
+      actions.append(resetBtn);
+    }
+    metaRow.append(actions);
+    card.append(metaRow);
+    list.append(card);
   }
   thrSec.append(list);
 }
@@ -1050,7 +1193,7 @@ export function openBriefPopover(edit = false) {
 }
 
 export async function appendPinnedBrief(rawText) {
-  if (state.strictBlind) return toast('严格盲发期间暂不可修改讨论背景', 'error');
+  if (state.strictBlind) return toast(t('严格盲发期间暂不可修改讨论背景'), 'error');
   const key = scopeKey();
   if (!key) return;
   const trimmed = String(rawText || '').trim();
@@ -1058,8 +1201,8 @@ export async function appendPinnedBrief(rawText) {
   const snippet = trimmed.length > 1600 ? trimmed.slice(0, 1599) + '…' : trimmed;
   const previous = state.pinnedBrief || '';
   if (previous.includes(snippet)) {
-    toast('讨论背景中已包含相同内容', 'info', {
-      actions: [{ label: '编辑背景', onClick: () => openBriefPopover() }],
+    toast(t('讨论背景中已包含相同内容'), 'info', {
+      actions: [{ label: t('编辑背景'), onClick: () => openBriefPopover() }],
     });
     return;
   }
@@ -1074,11 +1217,11 @@ export async function appendPinnedBrief(rawText) {
     state.pinnedBrief = next;
     el.briefStripText.textContent = next;
     el.briefStrip.classList.toggle('hidden', !next || state.composerMode !== 'free');
-    toast('已钉入本讨论室背景', 'info', {
+    toast(t('已钉入本讨论室背景'), 'info', {
       actions: [
-        { label: '编辑', onClick: () => { if (scopeKey() === key) openBriefPopover(); } },
+        { label: t('编辑'), onClick: () => { if (scopeKey() === key) openBriefPopover(); } },
         {
-          label: '撤销',
+          label: t('撤销'),
           onClick: async () => {
             if (scopeKey() !== key) return;
             try {
@@ -1090,7 +1233,7 @@ export async function appendPinnedBrief(rawText) {
               state.pinnedBrief = previous;
               el.briefStripText.textContent = previous;
               el.briefStrip.classList.toggle('hidden', !previous || state.composerMode !== 'free');
-              toast('已撤销刚钉入的背景');
+              toast(t('已撤销刚钉入的背景'));
             } catch (err) {
               toast(err.message, 'error');
             }
@@ -1111,12 +1254,12 @@ export function setComposerMode(mode, focus = true) {
   el.morphVote.classList.toggle('hidden', mode !== 'vote');
 
   if (mode === 'roundtable') {
-    el.msgInput.placeholder = '输入圆桌脑暴议题，回车启动「并行盲发 → 交叉质询 → 扇入综合」...';
+    el.msgInput.placeholder = t('输入圆桌脑暴议题，回车启动「并行盲发 → 交叉质询 → 扇入综合」...');
   } else if (mode === 'vote') {
     renderVoteChips();
-    el.msgInput.placeholder = '输入待投票表决的问题，回车后各模型将并行论证并计票...';
+    el.msgInput.placeholder = t('输入待投票表决的问题，回车后各模型将并行论证并计票...');
   } else {
-    el.msgInput.placeholder = '输入想法，@ 成员，/ 能力';
+    el.msgInput.placeholder = t('输入想法，@ 成员，/ 能力');
   }
   updatePrimaryButton();
   renderComposerQuote();
@@ -1129,7 +1272,8 @@ function renderVoteChips() {
   state.voteOptions.forEach((opt, idx) => {
     const chip = document.createElement('span');
     chip.className = 'vote-chip';
-    chip.innerHTML = `<span>${escapeAttr(opt)}</span><button type="button" title="移除">×</button>`;
+    const display = ['方案 A', '方案 B'].includes(opt) ? t(opt) : opt;
+    chip.innerHTML = `<span>${escapeAttr(display)}</span><button type="button" title="${t('移除')}">×</button>`;
     chip.querySelector('button').addEventListener('click', () => {
       state.voteOptions.splice(idx, 1);
       renderVoteChips();
@@ -1170,7 +1314,7 @@ export function prepareDirectedQuote(quote, agent, turnId) {
     }
     if (choice === 'replace' || choice === 'direct') {
       if ((state.activeTurns.get(agent.id)?.turnId || undefined) !== turnId || !isAgentInRoom(agent.id)) {
-        return toast('成员状态已变化，请重新选择');
+        return toast(t('成员状态已变化，请重新选择'));
       }
       quote.expectedAgentId = agent.id;
       quote.expectedTurnId = turnId;
@@ -1185,10 +1329,10 @@ export function prepareDirectedQuote(quote, agent, turnId) {
   }
   const dialog = document.getElementById('pass-conflict');
   dialog.querySelector('[value=keep]').hidden = quote.kind === 'note';
-  dialog.querySelector('[value=replace]').textContent = '改为仅发给 ' + agent.name;
+  dialog.querySelector('[value=replace]').textContent = t('改为仅发给 ') + agent.name;
   const both = dialog.querySelector('[value=both]');
   both.hidden = Boolean(turnId || parsed.targets.some(a => a.id === agent.id) || parsed.absentNames.length);
-  both.textContent = '同时询问 ' + agent.name;
+  both.textContent = t('同时询问 ') + agent.name;
   dialog.returnValue = '';
   dialog.onclose = () => {
     if (['keep', 'replace', 'both'].includes(dialog.returnValue)) apply(dialog.returnValue);
@@ -1277,12 +1421,12 @@ function directedDraftIssue(text) {
   if (state.composerMode !== 'free' || !quote?.expectedAgentId) return '';
   const { expectedAgentId, expectedTurnId } = quote;
   if (state.activeTurns.get(expectedAgentId)?.turnId !== expectedTurnId) {
-    return expectedTurnId ? '原任务已结束' : '成员已开始新任务';
+    return expectedTurnId ? t('原任务已结束') : t('成员已开始新任务');
   }
   const ranges = [];
   const { targets, absentNames } = resolveDraftTargets(text, ranges);
   if (!ranges.length || absentNames.length || targets.length !== 1 || targets[0].id !== expectedAgentId) {
-    return '接收人已变化';
+    return t('接收人已变化');
   }
   return '';
 }
@@ -1299,7 +1443,7 @@ export function updatePrimaryButton() {
   suggestion.hidden = hasImages || !matches || matches.length !== 1;
   if (!suggestion.hidden) {
     const mode = ['通知', '告诉'].includes(intent[1]) ? 'notify' : 'ask';
-    suggestion.textContent = '起草跨室' + (mode === 'ask' ? '提问' : '通知') + ' → ' + matches[0].displayTitle;
+    suggestion.textContent = t('起草跨室') + (mode === 'ask' ? t('提问') : t('通知')) + ' → ' + matches[0].displayTitle;
     suggestion.onclick = () => openMail({ to: matches[0].id, mode, text: intent[3], onSent() {
       if (el.msgInput.value.trim() === text) {
         el.msgInput.value = '';
@@ -1312,22 +1456,24 @@ export function updatePrimaryButton() {
   const chip = document.getElementById('draft-target');
   const { targets, absentNames } = resolveDraftTargets(text);
   const names = targets.map(a => a.name).join('、');
-  const routing = targets.map(a => state.activeTurns.has(a.id) ? '纸条' : '启动').join('、');
+  const routes = targets.map(a => state.activeTurns.has(a.id) ? '纸条' : '启动');
+  const routing = routes.join('、');
+  const routeLabel = isEnglish() ? routes.map(r => r === '纸条' ? 'send note' : 'start task').join(', ') : routing;
   if (absentNames.length > 0 && state.composerMode === 'free') {
     chip.hidden = false;
     chip.classList.add('warn');
-    chip.textContent = '不在本室: ' + absentNames.join('、');
-    chip.title = '所提及成员不在当前讨论室，点击「编辑智能体」可将其加入';
+    chip.textContent = t('不在本室: ') + absentNames.join('、');
+    chip.title = t('所提及成员不在当前讨论室，点击「编辑智能体」可将其加入');
   } else {
     chip.classList.remove('warn');
     chip.hidden = state.composerMode !== 'free' || !names;
-    chip.textContent = '发给 ' + names;
-    chip.title = names + ' · ' + routing + '（点击写入点名）';
+    chip.textContent = t('发给') + ' ' + names;
+    chip.title = names + ' · ' + routeLabel + t('（点击写入点名）');
   }
   const curScope = scopeKey();
   const issue = directedDraftIssue(text);
   if (!issue && text && !chip.hidden && absentNames.length === 0 && routePreview?.session === curScope &&
-      routePreview.text === text && routePreview.routing !== routing) toast('目标状态已变化，当前将' + routing);
+      routePreview.text === text && routePreview.routing !== routing) toast(t('目标状态已变化，当前将') + routeLabel);
   routePreview = { text, routing, session: curScope };
   const blockedByWorkspace = Boolean(state.removedWorkspace || (state.workspaceAvailability && state.workspaceAvailability !== 'ready'));
   const workflow = state.activeProtocol === 'workflow';
@@ -1348,9 +1494,9 @@ export function updatePrimaryButton() {
     chip.hidden = false;
     chip.classList.add('warn');
     chip.textContent = issue;
-    chip.title = '请核对接收人，或在引用栏转为普通追问';
+    chip.title = t('请核对接收人，或在引用栏转为普通追问');
     el.btnPrimaryAction.disabled = true;
-    el.btnPrimaryAction.textContent = '未发送';
+    el.btnPrimaryAction.textContent = t('未发送');
     el.btnPrimaryAction.title = chip.title;
     return;
   }
@@ -1358,21 +1504,21 @@ export function updatePrimaryButton() {
     if (hasText) {
       if (workflow) {
         el.btnPrimaryAction.disabled = true;
-        el.btnPrimaryAction.textContent = '工作流运行中';
-        el.btnPrimaryAction.title = '请等待当前工作流完成或停止本会话';
+        el.btnPrimaryAction.textContent = t('工作流运行中');
+        el.btnPrimaryAction.title = t('请等待当前工作流完成或停止本会话');
         return;
       }
       if (isGoal) {
         el.btnPrimaryAction.disabled = blockedByWorkspace;
         el.btnPrimaryAction.classList.add('mode-inbox');
-        el.btnPrimaryAction.textContent = '发送插话';
-        el.btnPrimaryAction.title = '向自主团队注入监督者补充指令（实时递纸条 + 下轮必读）';
+        el.btnPrimaryAction.textContent = t('发送插话');
+        el.btnPrimaryAction.title = t('向自主团队注入监督者补充指令（实时递纸条 + 下轮必读）');
         return;
       }
       if (isVote) {
         el.btnPrimaryAction.disabled = true;
-        el.btnPrimaryAction.textContent = '投票中';
-        el.btnPrimaryAction.title = '投票协议进行中（防锚定独占），请等待完成或点击中止';
+        el.btnPrimaryAction.textContent = t('投票中');
+        el.btnPrimaryAction.title = t('投票协议进行中（防锚定独占），请等待完成或点击中止');
         return;
       }
       const busyTargets = targets.filter((a) => state.activeTurns.has(a.id));
@@ -1380,44 +1526,44 @@ export function updatePrimaryButton() {
 
       if (idleTargets.length > 0 && busyTargets.length === 0) {
         const name = resolveAgentVisual(idleTargets[0].id).name;
-        const label = idleTargets.length === 1 ? name : `${idleTargets.length} 个空闲节点`;
+        const label = idleTargets.length === 1 ? name : isEnglish() ? `${idleTargets.length} idle agents` : `${idleTargets.length} 个空闲节点`;
         el.btnPrimaryAction.classList.add('mode-concurrent');
-        setDirectedAction(isRoundtable ? '旁路问' : '并发问', label);
+        setDirectedAction(isRoundtable ? t('旁路问') : t('并发问'), label);
         el.btnPrimaryAction.title = isRoundtable
-          ? '圆桌旁路并发：可查看运行中圆桌队友实时进度并代你递纸条，不污染圆桌纪要'
-          : '不打断正在工作的节点，立即并发唤醒目标并自动共享实时进度';
+          ? t('圆桌旁路并发：可查看运行中圆桌队友实时进度并代你递纸条，不污染圆桌纪要')
+          : t('不打断正在工作的节点，立即并发唤醒目标并自动共享实时进度');
       } else if (busyTargets.length > 0 && idleTargets.length === 0) {
         const name = resolveAgentVisual(busyTargets[0].id).name;
-        const label = busyTargets.length === 1 ? name : `${busyTargets.length} 个节点`;
+        const label = busyTargets.length === 1 ? name : isEnglish() ? `${busyTargets.length} agents` : `${busyTargets.length} 个节点`;
         el.btnPrimaryAction.classList.add('mode-inbox');
-        setDirectedAction('递纸条', '给 ' + label);
+        setDirectedAction(t('递纸条'), t('给 ') + label);
         el.btnPrimaryAction.title = isRoundtable
-          ? '不打断当前圆桌进度，通过步间信箱实时投递（收尾未读自动带入下一阶段）'
-          : '不打断当前进度，通过步间信箱实时投递给正在工作的节点';
+          ? t('不打断当前圆桌进度，通过步间信箱实时投递（收尾未读自动带入下一阶段）')
+          : t('不打断当前进度，通过步间信箱实时投递给正在工作的节点');
       } else if (busyTargets.length > 0 && idleTargets.length > 0) {
         el.btnPrimaryAction.classList.add('mode-inbox');
-        el.btnPrimaryAction.textContent = isRoundtable ? '纸条+旁路' : '纸条+并发';
-        el.btnPrimaryAction.title = '忙碌节点走步间信箱，空闲节点立即并发启动';
+        el.btnPrimaryAction.textContent = isRoundtable ? t('纸条+旁路') : t('纸条+并发');
+        el.btnPrimaryAction.title = t('忙碌节点走步间信箱，空闲节点立即并发启动');
       } else {
         el.btnPrimaryAction.classList.add('mode-concurrent');
-        el.btnPrimaryAction.textContent = '并发发送';
-        el.btnPrimaryAction.title = '按目标状态自动并发启动或投递步间信箱';
+        el.btnPrimaryAction.textContent = t('并发发送');
+        el.btnPrimaryAction.title = t('按目标状态自动并发启动或投递步间信箱');
       }
     } else {
-      el.btnPrimaryAction.textContent = '发送';
-      el.btnPrimaryAction.title = '输入消息后发送';
+      el.btnPrimaryAction.textContent = t('发送');
+      el.btnPrimaryAction.title = t('输入消息后发送');
     }
     return;
   }
 
   if (state.composerMode === 'roundtable') {
-    el.btnPrimaryAction.textContent = '启动圆桌';
+    el.btnPrimaryAction.textContent = t('启动圆桌');
   } else if (state.composerMode === 'vote') {
-    el.btnPrimaryAction.textContent = '发起投票';
+    el.btnPrimaryAction.textContent = t('发起投票');
   } else {
-    el.btnPrimaryAction.textContent = '发送';
+    el.btnPrimaryAction.textContent = t('发送');
   }
-  el.btnPrimaryAction.title = 'Enter 发送，Shift+Enter 换行';
+  el.btnPrimaryAction.title = t('Enter 发送，Shift+Enter 换行');
 }
 
 async function submitComposer(forceMode) {
@@ -1426,27 +1572,27 @@ async function submitComposer(forceMode) {
 
   const staged = state.composerMode === 'free' ? draftImages : [];
   if (!text && !staged.length) return;
-  if (staged.some(item => !item.ready || item.error)) return toast('请等附件读取完成，或移除读取失败的文件。');
+  if (staged.some(item => !item.ready || item.error)) return toast(t('请等附件读取完成，或移除读取失败的文件。'));
   const images = staged.filter(item => item.kind === 'image' && item.src);
   const attachments = staged.filter(item => item.kind !== 'image' && item.data);
-  if (state.activeProtocol === 'workflow') return toast('请先等待工作流完成或停止本会话');
+  if (state.activeProtocol === 'workflow') return toast(t('请先等待工作流完成或停止本会话'));
   if (state.removedWorkspace) {
-    return toast('当前工作区已从列表移除，请先返回启动项目或选择其他工作区。', 'error');
+    return toast(t('当前工作区已从列表移除，请先返回启动项目或选择其他工作区。'), 'error');
   }
   if (state.workspaceAvailability && state.workspaceAvailability !== 'ready') {
-    return toast(state.workspaceAvailabilityReason || '工作区目录不可用，请先重新检测或返回启动项目。', 'error');
+    return toast(state.workspaceAvailabilityReason || t('工作区目录不可用，请先重新检测或返回启动项目。'), 'error');
   }
   const issue = directedDraftIssue(text);
-  if (issue) return toast(issue + '，请核对接收人或转为普通追问。');
-  if (forceMode === 'steer' && state.activeQuote?.expectedAgentId) return toast('请先转为普通追问。');
-  if (forceMode === 'steer' && !confirm('确认中断当前任务并按新消息重跑？')) return;
+  if (issue) return toast(issue + t('，请核对接收人或转为普通追问。'));
+  if (forceMode === 'steer' && state.activeQuote?.expectedAgentId) return toast(t('请先转为普通追问。'));
+  if (forceMode === 'steer' && !confirm(t('确认中断当前任务并按新消息重跑？'))) return;
   const sentWorkspaceId = state.workspaceId;
   const sentSessionId = state.sessionId;
   const sentScope = scopeKey(sentWorkspaceId, sentSessionId);
   const sentDraft = composerDraft();
   const sentToken = ++submitVersion;
 
-  if (busy && state.composerMode !== 'free') return toast('请等当前任务结束后再启动圆桌或投票');
+  if (busy && state.composerMode !== 'free') return toast(t('请等当前任务结束后再启动圆桌或投票'));
   if (!busy && state.composerMode === 'roundtable') {
     el.msgInput.value = '';
     el.msgInput.style.height = 'auto';
@@ -1482,7 +1628,7 @@ async function submitComposer(forceMode) {
 
   if (!busy && state.composerMode === 'vote') {
     if (state.voteOptions.length < 2) {
-      toast('投票至少需要 2 个选项', 'error');
+      toast(t('投票至少需要 2 个选项'), 'error');
       return;
     }
     el.msgInput.value = '';
@@ -1514,7 +1660,7 @@ async function submitComposer(forceMode) {
   if (staged.length) setImages();
   clearComposerQuote();
   updatePrimaryButton();
-  hooks.renderContextRibbon();
+  safeRenderContextRibbon();
   const mode = forceMode === 'steer' ? 'steer' : 'auto';
   const signature = JSON.stringify([sentWorkspaceId, sentSessionId, text, mode, sentQuote, staged.map(item => item.id)]);
   const clientRequestId = retryDraft?.signature === signature ? retryDraft.clientRequestId : (crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'));
@@ -1559,7 +1705,7 @@ async function submitComposer(forceMode) {
           : {}),
       }),
     });
-    if (receipt.quoteTruncated && sentScope === scopeKey()) toast('引文超出上下文预算，已保留首尾并标注省略');
+    if (receipt.quoteTruncated && sentScope === scopeKey()) toast(t('引文超出上下文预算，已保留首尾并标注省略'));
   } catch (err) {
     if (scopeKey() === sentScope) {
       if (!el.msgInput.value.trim() && !draftImages.length && submitVersion === sentToken) {
@@ -1570,7 +1716,7 @@ async function submitComposer(forceMode) {
         resizeComposerInput();
         updatePrimaryButton();
       } else {
-        toast(`发送失败（已保留你新编辑的草稿）：${err.message}`, 'error');
+        toast(`${t('发送失败（已保留你新编辑的草稿）：')}${err.message}`, 'error');
         return;
       }
     } else if (!state.draftsBySession.get(sentScope)?.text && !state.draftsBySession.get(sentScope)?.images?.length) {
@@ -1642,7 +1788,7 @@ export function bindComposerEvents() {
   el.msgInput.addEventListener('input', () => {
     resizeComposerInput();
     updatePrimaryButton();
-    hooks.renderContextRibbon();
+    safeRenderContextRibbon();
     detectTriggers();
   });
 
@@ -1767,11 +1913,24 @@ export function bindComposerEvents() {
     closeAllPopovers();
     void compactHistory();
   });
+  if (cancelMaintenanceButton) {
+    cancelMaintenanceButton.addEventListener('click', async () => {
+      cancelMaintenanceButton.disabled = true;
+      try {
+        await cancelContextMaintenance();
+        renderContextTray();
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        cancelMaintenanceButton.disabled = false;
+      }
+    });
+  }
 
   async function saveBrief(clear) {
     const key = scopeKey();
     const text = el.briefInput.value;
-    if (clear && (text || state.pinnedBrief) && !window.confirm('清空本讨论室的约束及未保存草稿？')) return;
+    if (clear && (text || state.pinnedBrief) && !window.confirm(t('清空本讨论室的约束及未保存草稿？'))) return;
     const previous = briefDrafts.get(key);
     closeAllPopovers();
     try {

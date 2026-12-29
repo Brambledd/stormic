@@ -69,6 +69,7 @@ const app = {
   sessions: [],
   polling: false,
   loadingOlder: false,
+  olderLimit: 40,
   sending: false,
   paused: false,
   pollTimer: null,
@@ -107,8 +108,22 @@ function rpc(action, payload = {}) {
   return new Promise((resolve, reject) => {
     if (!port) return reject(new Error('原生通信桥尚未就绪'));
     const id = 'r' + (++rpcSeq);
-    pendingRpcs.set(id, { resolve, reject });
-    port.postMessage(JSON.stringify({ id, action, payload }));
+    // A missing WebMessagePort callback must never hold the poll lock forever.
+    const read = ['getRoom', 'listSessions', 'getWorkspaces'].includes(action);
+    const timer = setTimeout(() => {
+      pendingRpcs.delete(id);
+      const err = new Error(read ? '读取超时，正在重连电脑…' : '未收到操作回执，请先核对讨论室状态。');
+      err.code = 'timeout';
+      reject(err);
+    }, read ? 30000 : 45000);
+    pendingRpcs.set(id, { resolve, reject, timer, polling: action === 'getRoom' && !payload.before });
+    try {
+      port.postMessage(JSON.stringify({ id, action, payload }));
+    } catch (err) {
+      clearTimeout(timer);
+      pendingRpcs.delete(id);
+      reject(err);
+    }
   });
 }
 
@@ -195,7 +210,7 @@ function createMessageElement(msg, isLive = false) {
       copyBtn.type = 'button';
       copyBtn.className = 'mini-btn';
       copyBtn.textContent = '复制';
-      copyBtn.onclick = () => void rpc('copyText', { text: msg.text });
+      copyBtn.onclick = () => void rpc('copyText', { text: msg.text }).catch(() => showToast('复制失败'));
       head.append(copyBtn);
     }
   }
@@ -335,6 +350,8 @@ function renderActiveTurns(active) {
 }
 
 function resetTimelineForRoom() {
+  app.failures = 0;
+  app.olderLimit = 40;
   app.messages = [];
   app.messageSeqs.clear();
   app.oldestSeq = 0;
@@ -477,6 +494,17 @@ async function prefetchDrawerData() {
   await Promise.allSettled(jobs);
 }
 
+function invalidatePending(all = false) {
+  for (const [id, waiter] of pendingRpcs) {
+    if (!all && !waiter.polling) continue;
+    clearTimeout(waiter.timer);
+    pendingRpcs.delete(id);
+    const err = new Error('连接已刷新，请核对操作结果。');
+    err.code = 'superseded';
+    waiter.reject(err);
+  }
+}
+
 function schedulePoll() {
   clearTimeout(app.pollTimer);
   if (app.paused || !port) return;
@@ -491,21 +519,26 @@ async function pollRoom(forceInitial = false) {
   if (app.polling || app.paused || !port) return;
   app.polling = true;
   clearTimeout(app.pollTimer);
+  const epoch = app.epoch;
   const isInitial = forceInitial || app.latestSeq === 0;
   try {
     const data = await rpc('getRoom', {
       after: isInitial ? 0 : app.latestSeq,
-      limit: 40,
+      limit: isInitial && app.failures ? (app.failures === 1 ? 2 : 1) : 40,
       workspaceId: app.workspaceId,
       sessionId: app.sessionId,
     });
+    if (app.paused || epoch !== app.epoch) return;
     app.failures = 0;
     showBanner('');
     applyRoomResponse(data, isInitial);
   } catch (err) {
+    if (err.code === 'superseded' || epoch !== app.epoch || app.paused) return;
+    if (err.code === 'expired') { app.paused = true; return; }
     app.failures += 1;
-    if (err.code === 'expired') return;
-    if (app.failures === 1 && !isInitial) {
+    if (err.code === 'refused' || err.code === 'tls' || err.code === 'login') {
+      showBanner(err.message, true);
+    } else if (app.failures === 1 && !isInitial) {
       // Absorb a single transient cellular/DERP jitter silently and retry quickly.
     } else if (app.failures === 2 || isInitial) {
       showBanner('网络波动，正在重连电脑…', false);
@@ -525,13 +558,15 @@ async function loadOlderMessages() {
   ui.btnLoadMore.textContent = '加载中…';
   const prevHeight = ui.scroll.scrollHeight;
   const prevTop = ui.scroll.scrollTop;
+  const epoch = app.epoch;
   try {
     const data = await rpc('getRoom', {
       before: app.oldestSeq,
-      limit: 40,
+      limit: app.olderLimit,
       workspaceId: app.workspaceId,
       sessionId: app.sessionId,
     });
+    if (app.epoch !== epoch) return;
     const older = Array.isArray(data.messages) ? data.messages : [];
     const frag = document.createDocumentFragment();
     let prepended = 0;
@@ -551,7 +586,11 @@ async function loadOlderMessages() {
     app.hasMore = Boolean(data.hasMore);
     ui.btnLoadMore.hidden = !app.hasMore;
   } catch (err) {
-    showToast(err.message || '加载更早消息失败');
+    if (app.epoch !== epoch) return;
+    if (err.code === 'timeout' || err.code === 'network') {
+      app.olderLimit = Math.max(1, Math.min(3, Math.floor(app.olderLimit / 2)));
+      showToast('加载超时，点击「加载更早消息」重试');
+    } else showToast(err.message || '加载更早消息失败');
   } finally {
     app.loadingOlder = false;
     ui.btnLoadMore.disabled = false;
@@ -778,6 +817,7 @@ async function handleSwitchSession(workspaceId, sessionId) {
   saveRoomCache();
   try {
     const res = await rpc('switchSession', { workspaceId, sessionId });
+    invalidatePending();
     app.workspaceId = res.workspaceId;
     app.workspaceName = res.workspaceName || app.workspaceName;
     app.sessionId = res.sessionId;
@@ -805,6 +845,7 @@ async function handleCreateSession(targetWorkspaceId) {
       workspaceId: targetWorkspaceId || app.workspaceId,
       requestId: makeUuid(),
     });
+    invalidatePending();
     app.workspaceId = res.workspaceId;
     app.workspaceName = res.workspaceName || app.workspaceName;
     app.sessionId = res.sessionId;
@@ -835,7 +876,7 @@ ui.scroll.addEventListener('click', (event) => {
   const btn = event.target.closest('[data-copy-code]');
   if (!btn) return;
   const pre = btn.closest('.code-block')?.querySelector('pre');
-  if (pre) void rpc('copyText', { text: pre.textContent || '' });
+  if (pre) void rpc('copyText', { text: pre.textContent || '' }).catch(() => showToast('复制失败'));
 });
 
 ui.scroll.addEventListener('scroll', () => {
@@ -852,7 +893,7 @@ ui.btnNewTop.onclick = () => void handleCreateSession(app.workspaceId);
 ui.btnDrawerNew.onclick = () => void handleCreateSession(app.drawerWorkspaceId || app.workspaceId);
 ui.btnDrawerLeave.onclick = () => {
   closeDrawer();
-  void rpc('leave', {});
+  void rpc('leave', {}).catch(() => {});
 };
 
 ui.editor.addEventListener('compositionstart', () => { app.composing = true; });
@@ -873,18 +914,32 @@ ui.btnSend.onclick = () => void handleSend();
 // Receive native WebMessagePort channel from RoomScreen.java
 window.addEventListener('message', (event) => {
   if (event.data !== 'init' || !event.ports || !event.ports[0]) return;
+  if (port) {
+    port.close();
+    invalidatePending(true);
+  }
   port = event.ports[0];
   port.onmessage = (msgEv) => {
     let msg;
     try { msg = JSON.parse(msgEv.data); } catch { return; }
     if (msg.event === 'lifecycle') {
+      if (msg.detail === 'network') {
+        if (!app.paused) {
+          invalidatePending();
+          schedulePoll();
+        }
+        return;
+      }
       app.paused = msg.detail === 'paused';
-      if (app.paused) clearTimeout(app.pollTimer);
-      else void pollRoom(app.latestSeq === 0);
+      if (app.paused) {
+        clearTimeout(app.pollTimer);
+        invalidatePending();
+      } else void pollRoom(app.latestSeq === 0);
       return;
     }
     const waiter = pendingRpcs.get(msg.id);
     if (!waiter) return;
+    clearTimeout(waiter.timer);
     pendingRpcs.delete(msg.id);
     if (msg.ok) waiter.resolve(msg.data);
     else {
@@ -893,5 +948,7 @@ window.addEventListener('message', (event) => {
       waiter.reject(err);
     }
   };
-  void pollRoom(true);
+  // A replacement channel must continue after the saved sequence. Pulling
+  // only the newest page here would leave a gap after a long suspension.
+  void pollRoom(app.latestSeq === 0);
 });

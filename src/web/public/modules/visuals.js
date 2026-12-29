@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { state } from './state.js';
 
 // Map the original vivid presets by position, without rewriting stored preferences.
@@ -13,7 +14,7 @@ export const SWATCH_COLORS = [
 const BUILTIN_VISUALS = {
   user: {
     id: 'user',
-    name: '我',
+    get name() { return t('我'); },
     handle: 'You',
     color: '#37393d',
     originalColor: '#37393d',
@@ -23,7 +24,7 @@ const BUILTIN_VISUALS = {
   },
   system: {
     id: 'system',
-    name: '系统',
+    get name() { return t('系统'); },
     handle: 'System',
     color: '#666a73',
     originalColor: '#666a73',

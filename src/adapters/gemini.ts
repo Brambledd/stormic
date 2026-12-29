@@ -12,7 +12,7 @@ function parseGeminiUsage(raw: unknown): TokenUsage | undefined {
   const output = typeof u.output_tokens === 'number' ? u.output_tokens : 0;
   const total = typeof u.total_tokens === 'number' ? u.total_tokens : input + output;
   if (total === 0) return undefined;
-  return { inputTokens: input, outputTokens: output, totalTokens: total };
+  return { cacheAccounting: 'unknown', inputTokens: input, outputTokens: output, totalTokens: total };
 }
 
 export function createGeminiParseState(): GeminiParseState {

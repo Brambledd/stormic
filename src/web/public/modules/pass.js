@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { el, getRoomAgents, scopeKey, state, toast } from './state.js';
 import { appendPinnedBrief, prepareDirectedQuote, quoteInRoom, setComposerMode, setComposerQuote } from './composer.js';
 import { availableRooms, mailTargets, openMail } from './room-mail.js';
@@ -16,7 +17,7 @@ function roomDestinations(quote) {
   function add(workspaceId, targets, prefix = '') {
     for (const room of targets) {
       const key = 'room:' + scopeKey(workspaceId, room.id);
-      const label = (quote ? '引用到 · ' : '跨室 · ') + prefix + room.label;
+      const label = (quote ? t('引用到 · ') : t('跨室 · ')) + prefix + room.label;
       rooms.push({ key, room, workspaceId, label });
     }
   }
@@ -53,10 +54,10 @@ function canPinToBrief(source) {
 function bucketDestinations(source) {
   const buckets = [];
   if (canPinToBrief(source)) {
-    buckets.push({ key: 'bucket:brief', label: '钉入背景', bucket: 'brief' });
+    buckets.push({ key: 'bucket:brief', label: t('钉入背景'), bucket: 'brief' });
   }
   if (canSaveAsMemory(source)) {
-    buckets.push({ key: 'bucket:memory', label: '收进记忆', bucket: 'memory' });
+    buckets.push({ key: 'bucket:memory', label: t('收进记忆'), bucket: 'memory' });
   }
   return buckets;
 }
@@ -65,16 +66,16 @@ function destinations(source) {
   const rooms = roomDestinations(source.quote);
   const buckets = bucketDestinations(source);
   if (!source.quote || source.msg.role === 'user') return rooms.concat(buckets);
-  const items = [{ label: '引用到输入框', key: 'quote' }];
+  const items = [{ label: t('引用到输入框'), key: 'quote' }];
   const memory = document.getElementById('memory-textarea');
   if (memory.getClientRects().length && !memory.disabled && !memory.readOnly) {
-    items.push({ label: '插入项目记忆草稿', key: 'memory', memory });
+    items.push({ label: t('插入项目记忆草稿'), key: 'memory', memory });
   }
   if (state.strictBlind) return items.filter(i => i.memory);
   for (const agent of getRoomAgents()) {
     const turn = state.activeTurns.get(agent.id);
     if (turn && !turn.turnId) continue;
-    items.push({ label: (turn ? '本轮递纸条 · ' : '定向追问 · ') + agent.name + ' · @' + agent.id,
+    items.push({ label: (turn ? t('本轮递纸条 · ') : t('定向追问 · ')) + agent.name + ' · @' + agent.id,
       key: 'agent:' + agent.id, agent, turnId: turn?.turnId });
   }
   return items.concat(rooms, buckets);
@@ -83,7 +84,7 @@ function destinations(source) {
 function deliver(source, item) {
   if (!source.valid() || !item) return;
   const current = destinations(source).find(i => i.key === item.key);
-  if (!current || current.turnId !== item.turnId) return toast('接收对象已变化，请重新选择');
+  if (!current || current.turnId !== item.turnId) return toast(t('接收对象已变化，请重新选择'));
   const { msg, selected, quote } = source;
   if (item.bucket === 'brief') {
     void appendPinnedBrief(selected || msg.content);
@@ -114,7 +115,7 @@ function renderPicker() {
   const items = destinations(source).filter(i => !i.bucket);
   if (source.quote) {
     for (const item of items.filter(i => i.room && i.workspaceId === state.workspaceId)) {
-      items.push({ ...item, mail: true, label: '信箱转发 · ' + item.room.label });
+      items.push({ ...item, mail: true, label: t('信箱转发 · ') + item.room.label });
     }
   }
   for (const item of items) {
@@ -128,32 +129,32 @@ function renderPicker() {
     list.append(button);
   }
   const q = filter.value.trim();
-  if (canPinToBrief(source) && '钉入当前讨论背景'.includes(q)) {
+  if (canPinToBrief(source) && t('钉入当前讨论背景').includes(q)) {
     const pin = document.createElement('button');
-    pin.textContent = '钉入当前讨论背景';
+    pin.textContent = t('钉入当前讨论背景');
     pin.onclick = () => {
       picker.close();
       if (source.valid()) void appendPinnedBrief(source.selected || source.msg.content);
     };
     list.append(pin);
   }
-  if (canSaveAsMemory(source) && '收进项目记忆收藏为记忆'.includes(q)) {
+  if (canSaveAsMemory(source) && t('收进项目记忆收藏为记忆').includes(q)) {
     const quick = document.createElement('button');
-    quick.textContent = '收进项目记忆（直接保存）';
+    quick.textContent = t('收进项目记忆（直接保存）');
     quick.onclick = () => {
       picker.close();
       if (source.valid()) void quickSaveMemory(source.msg, source.selected);
     };
     list.append(quick);
     const detailed = document.createElement('button');
-    detailed.textContent = '收藏为记忆（编辑详情…）';
+    detailed.textContent = t('收藏为记忆（编辑详情…）');
     detailed.onclick = () => {
       picker.close();
       if (source.valid()) editEntry('create', undefined, source.msg, source.selected);
     };
     list.append(detailed);
   }
-  if (!list.children.length) list.textContent = '没有可用的接收对象';
+  if (!list.children.length) list.textContent = t('没有可用的接收对象');
 }
 filter.oninput = renderPicker;
 picker.querySelector('header button').onclick = () => picker.close();
@@ -198,11 +199,11 @@ function start() {
   document.body.classList.add('passing');
   drag.ghost = ghost;
   suppressed = drag.handle;
-  drag.caption = '#' + source.msg.seq + (source.selected ? ' 摘录' : ' 整条消息');
+  drag.caption = '#' + source.msg.seq + (source.selected ? t(' 摘录') : t(' 整条消息'));
   if (el.workspace.classList.contains('left-collapsed') && [...items.values()].some(i => i.room)) {
     const rail = document.createElement('div');
     rail.className = 'pass-rail pass-list';
-    rail.textContent = source.quote ? '引用到其他讨论室' : '递至其他讨论室';
+    rail.textContent = source.quote ? t('引用到其他讨论室') : t('递至其他讨论室');
     for (const { room, workspaceId, label } of items.values()) {
       if (!room) continue;
       const entry = document.createElement('div');
@@ -219,15 +220,15 @@ function start() {
   if (hasBrief || hasMemory) {
     const buckets = document.createElement('div');
     buckets.className = 'pass-buckets';
-    buckets.setAttribute('aria-label', '拖入右侧收纳桶');
+    buckets.setAttribute('aria-label', t('拖入右侧收纳桶'));
     if (hasBrief) {
       const briefBucket = document.createElement('div');
       briefBucket.className = 'pass-bucket pass-bucket-brief';
       briefBucket.dataset.passBucket = 'brief';
       briefBucket.innerHTML =
         '<span class="pass-bucket-icon" aria-hidden="true"><svg class="icon"><use href="#i-pin"/></svg></span>' +
-        '<span class="pass-bucket-title">背景</span>' +
-        '<span class="pass-bucket-sub">拖入钉为本室背景</span>';
+        '<span class="pass-bucket-title">' + t('背景') + '</span>' +
+        '<span class="pass-bucket-sub">' + t('拖入钉为本室背景') + '</span>';
       buckets.append(briefBucket);
     }
     if (hasMemory) {
@@ -236,8 +237,8 @@ function start() {
       memBucket.dataset.passBucket = 'memory';
       memBucket.innerHTML =
         '<span class="pass-bucket-icon" aria-hidden="true"><svg class="icon"><use href="#i-doc"/></svg></span>' +
-        '<span class="pass-bucket-title">记忆</span>' +
-        '<span class="pass-bucket-sub">拖入直接存为记忆</span>';
+        '<span class="pass-bucket-title">' + t('记忆') + '</span>' +
+        '<span class="pass-bucket-sub">' + t('拖入直接存为记忆') + '</span>';
       buckets.append(memBucket);
     }
     document.body.append(buckets);
@@ -263,7 +264,7 @@ function move(e) {
   drag.over = target ? node : null;
   drag.over?.classList.add('pass-over');
   const { ghost } = drag;
-  ghost.textContent = drag.caption + ' → ' + (target?.label || '移至高亮位置');
+  ghost.textContent = drag.caption + ' → ' + (target?.label || t('移至高亮位置'));
   ghost.style.left = Math.max(4, Math.min(innerWidth - ghost.offsetWidth - 6, x + 14)) + 'px';
   ghost.style.top = (y > innerHeight - 70 ? y - ghost.offsetHeight - 12 : y + 14) + 'px';
 }

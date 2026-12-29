@@ -44,6 +44,9 @@ public final class MainActivity extends Activity {
     private boolean pendingAutoOpenLogin;
     private String tailnetStartError = "";
     private ConnectivityManager.NetworkCallback networkCallback;
+    private final Runnable notifyNetworkChange = () -> {
+        if (nativeRoom != null) nativeRoom.networkChanged();
+    };
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -75,7 +78,7 @@ public final class MainActivity extends Activity {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
             if (cm == null) return;
             networkCallback = new ConnectivityManager.NetworkCallback() {
-                @Override public void onAvailable(Network network) { syncTailnetNetworkAsync(); }
+                @Override public void onAvailable(Network network) { syncTailnetNetworkAsync(); mainHandler.postDelayed(notifyNetworkChange, 400); }
                 @Override public void onLinkPropertiesChanged(Network network, LinkProperties lp) { syncTailnetNetworkAsync(); }
                 @Override public void onLost(Network network) { syncTailnetNetworkAsync(); }
             };
@@ -287,7 +290,16 @@ public final class MainActivity extends Activity {
                 ? address + "  /  " + tailnetAddress
                 : address;
             label(box, "上次连接  ·  " + summary, 14, MUTED, 8);
-            button(box, "重新连接", true, v -> open(address));
+            long deadline = prefs.getLong("expiresAt", 0L);
+            if (deadline > 0) {
+                String until = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA)
+                    .format(new java.util.Date(deadline));
+                label(box, deadline <= System.currentTimeMillis() ? "上次授权已到期，请重新扫码。" :
+                    "本次授权有效至 " + until + "（电脑服务重启后需重新扫码）", 14, MUTED, 6);
+            }
+            if (deadline == 0 || deadline > System.currentTimeMillis()) {
+                button(box, "重新连接", true, v -> open(address));
+            }
         } else {
             label(box, "打开电脑上的讨论室，在「工作区」中选择「连接手机」，点击「生成二维码」。", 15, MUTED, 10);
         }
@@ -394,7 +406,8 @@ public final class MainActivity extends Activity {
                         SharedPreferences.Editor editor = prefs.edit()
                             .putString("address", pairing.address)
                             .putString("pin", pairing.pin)
-                            .putString("token", cookie);
+                            .putString("token", cookie)
+                            .putLong("expiresAt", System.currentTimeMillis() + 12L * 3600_000L);
                         if (pairing.lanAddress != null) editor.putString("lanAddress", pairing.lanAddress);
                         else editor.remove("lanAddress");
                         if (pairing.tailnetAddress != null) editor.putString("tailnetAddress", pairing.tailnetAddress);
@@ -440,7 +453,7 @@ public final class MainActivity extends Activity {
                 boolean preferTailnet = prefs.getBoolean("preferTailnet", false);
                 if (lan == null && tailnet == null) lan = address;
                 RoomClient client = new RoomClient(lan, tailnet, pin, prefs.getString("token", ""), preferTailnet);
-                nativeRoom = new RoomScreen(this, client, this::home);
+                nativeRoom = new RoomScreen(this, client, this::home, prefs.getLong("expiresAt", 0L));
                 root.addView(nativeRoom);
                 nativeRoom.resume();
             } catch (IOException e) { home("无法建立加密连接，请重新扫码。"); }
@@ -511,6 +524,7 @@ public final class MainActivity extends Activity {
             networkCallback = null;
         }
         clear();
+        mainHandler.removeCallbacks(notifyNetworkChange);
         worker.shutdownNow();
         tailnetWorker.shutdownNow();
         super.onDestroy();

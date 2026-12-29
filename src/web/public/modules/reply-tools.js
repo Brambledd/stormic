@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { apiFetch, el, getRoomAgents, scopeKey, state, toast } from './state.js';
 import { appendDraft } from './composer.js';
 
@@ -17,14 +18,19 @@ function button(text, click, cls = '') {
 
 function comparisonView(result, valid) {
   const panel = node('section', '', 'reply-comparison');
+  function label(tag, key) {
+    const element = node(tag, t(key));
+    element.dataset.comparisonLabel = key;
+    return element;
+  }
   if (result.fallbackMarkdown) {
-    panel.append(node('strong', '对比原文'), node('p', result.fallbackMarkdown));
+    panel.append(label('strong', '对比原文'), node('p', result.fallbackMarkdown));
     return panel;
   }
-  if (result.consensus.length) panel.append(node('strong', '共同点'), node('p', result.consensus.join(' · ')));
-  if (!result.divergences.length) panel.append(node('p', '未发现实质分歧。'));
+  if (result.consensus.length) panel.append(label('strong', '共同点'), node('p', result.consensus.join(' · ')));
+  if (!result.divergences.length) panel.append(label('p', '未发现实质分歧。'));
   const selected = new Map();
-  const apply = button('带入输入框', () => {
+  const apply = button(t('带入输入框'), () => {
     if (!valid()) return;
     // Quoted positions are draft text, never new member routes.
     appendDraft([...selected.values()].map(s => '• ' + s.replace(/@/g, '＠')).join('\n'));
@@ -32,19 +38,20 @@ function comparisonView(result, valid) {
     panel.querySelectorAll('[aria-pressed]').forEach(b => b.setAttribute('aria-pressed', 'false'));
     apply.disabled = true;
   }, 'reply-apply');
+  apply.dataset.comparisonLabel = '带入输入框';
   apply.disabled = true;
   for (const item of result.divergences) {
     panel.append(node('strong', item.topic));
     for (const p of item.positions) {
       const chip = button('', () => {
         if (selected.has(chip)) selected.delete(chip);
-        else selected.set(chip, item.topic + ' · 采用 ' + p.agentName + '（#' + p.seq + '）的建议「' + p.stance + '」');
+        else selected.set(chip, item.topic + t(' · 采用 ') + p.agentName + '（#' + p.seq + t('）的建议「') + p.stance + '」');
         chip.setAttribute('aria-pressed', String(selected.has(chip)));
         apply.disabled = !selected.size;
       }, 'reply-position');
       chip.setAttribute('aria-pressed', 'false');
       chip.append(node('b', p.agentName + ' #' + p.seq), node('span', p.stance));
-      if (p.tradeoff) chip.append(node('small', '取舍 · ' + p.tradeoff));
+      if (p.tradeoff) chip.append(node('small', t('取舍') + ' · ' + p.tradeoff));
       panel.append(chip);
     }
   }
@@ -58,12 +65,12 @@ function installComparison(bar, question, answers, cards, valid) {
   let selected = seqs;
   let picker;
   const showFull = () => toggle(false);
-  const full = button('完整回答', () => toggle(false));
-  const compare = button('只看分歧', async () => {
+  const full = button('', () => toggle(false));
+  const compare = button('', async () => {
     if (!valid() || compare.disabled) return;
     if (!panel && seqs.length > 6) {
       if (!picker) {
-        picker = node('div', '选择 2–6 位成员', 'reply-picker');
+        picker = node('div', t('选择 2–6 位成员'), 'reply-picker');
         for (const m of answers) {
           const label = node('label');
           const input = node('input');
@@ -76,12 +83,12 @@ function installComparison(bar, question, answers, cards, valid) {
         return;
       }
       selected = [...picker.querySelectorAll('input:checked')].map(input => Number(input.value));
-      if (selected.length < 2 || selected.length > 6) return toast('请选择 2–6 位成员');
+      if (selected.length < 2 || selected.length > 6) return toast(t('请选择 2–6 位成员'));
     }
     if (!panel) {
       compare.disabled = full.disabled = true;
       picker?.querySelectorAll('input').forEach(input => { input.disabled = true; });
-      compare.textContent = '正在对比…';
+      compare.textContent = t('正在对比…');
       try {
         const { comparison } = await apiFetch('/api/compare-replies', {
           method: 'POST', body: JSON.stringify({ sessionId: state.sessionId, replyToSeq: question, messageSeqs: selected }),
@@ -96,12 +103,20 @@ function installComparison(bar, question, answers, cards, valid) {
       } finally {
         compare.disabled = full.disabled = false;
         picker?.querySelectorAll('input').forEach(input => { input.disabled = false; });
-        compare.textContent = '只看分歧';
+        compare.textContent = t('只看分歧');
       }
     }
     toggle(true);
   });
-  compare.title = '调用一位只读成员对比回答，不写入讨论历史';
+  bar.refreshLabels = () => {
+    full.textContent = t('完整回答');
+    compare.textContent = compare.disabled ? t('正在对比…') : t('只看分歧');
+    compare.title = t('调用一位只读成员对比回答，不写入讨论历史');
+    if (picker) picker.firstChild.nodeValue = t('选择 2–6 位成员');
+    for (const item of bar.querySelectorAll('[data-comparison-label]')) {
+      item.textContent = t(item.dataset.comparisonLabel);
+    }
+  };
   full.setAttribute('aria-pressed', 'true');
   compare.setAttribute('aria-pressed', 'false');
   bar.append(full, compare);
@@ -148,11 +163,11 @@ function installReanswer(bar, question, members, valid) {
   };
   let control;
   if (members.length === 1) {
-    control = button('独立再答 · ' + members[0].name, () => run(members[0].id, control));
+    control = button(t('独立再答') + ' · ' + members[0].name, () => run(members[0].id, control));
   } else {
     control = node('select');
-    control.setAttribute('aria-label', '选择独立再答成员');
-    control.add(new Option('独立再答…', ''));
+    control.setAttribute('aria-label', t('选择独立再答成员'));
+    control.add(new Option(t('独立再答…'), ''));
     for (const a of members) control.add(new Option(a.name, a.id));
     control.onchange = () => {
       const id = control.value;
@@ -161,7 +176,7 @@ function installReanswer(bar, question, members, valid) {
     };
   }
   control.className = 'reply-again';
-  control.title = '只读回答原问题及其附件，不带入之后的发言，不续接旧线程';
+  control.title = t('只读回答原问题及其附件，不带入之后的发言，不续接旧线程');
   bar.prepend(control);
 }
 
@@ -171,7 +186,7 @@ export function syncReplyTools() {
   const busy = state.isBusy || state.activeTurns.size || state.strictBlind || state.activeProtocol || !state.executionAvailable;
   const epoch = state.epoch;
   const scope = scopeKey();
-  const stamp = JSON.stringify([scope, epoch, !!busy, state.messages.length, state.messages.at(-1)?.id,
+  const stamp = JSON.stringify([document.documentElement.lang, scope, epoch, !!busy, state.messages.length, state.messages.at(-1)?.id,
     members.map(a => [a.id, a.name])]);
   const first = el.timeline.firstElementChild;
   const last = el.timeline.lastElementChild;
@@ -204,6 +219,7 @@ export function syncReplyTools() {
       card.append(bar);
       if (compare) installComparison(bar, question, all, cards, () => bar.isConnected && scope === scopeKey() && state.epoch === epoch);
     }
+    bar.refreshLabels?.();
     keep.add(bar);
     bar.querySelector('.reply-again')?.remove();
     if (candidates.length) installReanswer(bar, question, candidates, () => bar.isConnected && scope === scopeKey() && state.epoch === epoch);

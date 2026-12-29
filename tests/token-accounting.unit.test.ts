@@ -53,6 +53,7 @@ it('parses Codex cached_input_tokens separately without double-counting and emit
     state,
   );
   expect(state.usage).toEqual({
+    cacheAccounting: 'included',
     inputTokens: 100_000,
     cachedInputTokens: 85_000,
     outputTokens: 1_200,
@@ -83,6 +84,7 @@ it('parses AGY cache_read_tokens separately so inputTokens stays consistent with
   const done = events.find((e) => e.type === 'done');
   expect(done).toBeDefined();
   expect(done?.type === 'done' ? done.usage : undefined).toEqual({
+    cacheAccounting: 'separate',
     inputTokens: 18_000,
     cachedInputTokens: 4_500_000,
     outputTokens: 600,

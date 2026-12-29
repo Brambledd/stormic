@@ -76,6 +76,8 @@ func BsTsnetUpdateNetwork(interfacesJSON *C.char, defaultIfName *C.char) {
 		netIfMu.Unlock()
 	}
 	netmon.UpdateLastKnownDefaultRouteInterface(strings.TrimSpace(C.GoString(defaultIfName)))
+	// Called on foreground resume and connectivity changes, not during polling.
+	getManager().CloseIdleConnections()
 }
 
 //export BsTsnetStart

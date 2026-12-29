@@ -14,7 +14,8 @@ function parseAgyUsage(raw: unknown): TokenUsage | undefined {
   return {
     inputTokens: input,
     outputTokens: output,
-    ...(cached > 0 ? { cachedInputTokens: cached } : {}),
+    cacheAccounting: 'separate',
+    ...(typeof u.cache_read_tokens === 'number' ? { cachedInputTokens: cached } : {}),
     ...(thinking > 0 ? { thinkingTokens: thinking } : {}),
     totalTokens: total,
     cumulative: true,

@@ -1,9 +1,10 @@
+import { systemText, isEnglish, t } from './i18n.js';
 import { searchSessions, bindSessionSearch } from './session-search.js';
 import { openGoalStart } from './goal.js';
 import { refreshMemories } from './memory.js';
 import { minimap } from './minimap.js';
 import { bindFilePreview, takeFileOrigin } from './file-preview.js';
-import { apiFetch, confirmImpact, viewParams, copyToClipboard, el, escapeAttr, formatCompactSessionTime, getNodeColor, getRoomAgents, state, toast } from './state.js';
+import { verifierName, apiFetch, confirmImpact, viewParams, copyToClipboard, el, escapeAttr, formatCompactSessionTime, getNodeColor, getRoomAgents, state, toast } from './state.js';
 import { resolveAgentVisual } from './visuals.js';
 import {
   bindWorkspaceEvents,
@@ -119,8 +120,8 @@ function buildSessionCard(s, { workspaceId = state.workspaceId, isCurrentWorkspa
   const label = live && attention?.status !== 'running' ? '' : attentionLabel(attention);
   const activity = label || (
     s.activity === 'waiting' && s.waitingInfo?.blockerAgentName
-      ? `等待 ${s.waitingInfo.blockerAgentName}`
-      : activityLabels[s.activity]);
+      ? `${t('等待')} ${s.waitingInfo.blockerAgentName}`
+      : t(activityLabels[s.activity]));
   const dotIds = s.participants?.length ? s.participants : (s.memberIds || []);
   const dotsHtml = dotIds
     .map((pid) => `<span class="session-dot" style="background:${getNodeColor(pid)}"></span>`)
@@ -128,8 +129,8 @@ function buildSessionCard(s, { workspaceId = state.workspaceId, isCurrentWorkspa
 
   if (isRenaming) {
     item.innerHTML = `
-      <input type="text" class="session-rename-input" value="" placeholder="输入会话标题..." />
-      <div class="session-item-meta"><span>ENTER 保存 · ESC 取消</span></div>
+      <input type="text" class="session-rename-input" value="" placeholder="${t('输入会话标题...')}" />
+      <div class="session-item-meta"><span>${t('ENTER 保存 · ESC 取消')}</span></div>
     `;
     const input = item.querySelector('.session-rename-input');
     input.value = s.displayTitle || '';
@@ -169,25 +170,25 @@ function buildSessionCard(s, { workspaceId = state.workspaceId, isCurrentWorkspa
 
   const actionsHtml = isCurrentWorkspace
     ? `
-      <button type="button" class="sess-act-btn" data-act="copy-id" title="复制 Session ID"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
-      <button type="button" class="sess-act-btn" data-act="rename" title="重命名"><svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg></button>
-      <button type="button" class="sess-act-btn danger" data-act="delete" title="删除"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+      <button type="button" class="sess-act-btn" data-act="copy-id" title="${t('复制 Session ID')}"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+      <button type="button" class="sess-act-btn" data-act="rename" title="${t('重命名')}"><svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg></button>
+      <button type="button" class="sess-act-btn danger" data-act="delete" title="${t('删除')}"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
     `
-    : `<button type="button" class="sess-act-btn" data-act="copy-id" title="复制 Session ID"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`;
+    : `<button type="button" class="sess-act-btn" data-act="copy-id" title="${t('复制 Session ID')}"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`;
 
   item.innerHTML = `
     <div class="session-item-top"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>
       <div class="session-item-title"></div>
       ${isActive && s.hasMail
-        ? '<button type="button" class="mail-badge" data-act="mail" aria-haspopup="dialog" title="查看本室收发记录">' +
-          (s.mailUnread ? Number(s.mailUnread) + ' 未读' : '收发记录') + '</button>'
-        : s.mailUnread ? '<span class="mail-badge">' + Number(s.mailUnread) + ' 未读</span>' : ''}
+        ? `<button type="button" class="mail-badge" data-act="mail" aria-haspopup="dialog" title="${t('查看本室收发记录')}">` +
+          (s.mailUnread ? Number(s.mailUnread) + ` ${t('未读')}` : t('收发记录')) + '</button>'
+        : s.mailUnread ? '<span class="mail-badge">' + Number(s.mailUnread) + ` ${t('未读')}</span>` : ''}
       <div class="session-item-actions">${actionsHtml}</div>
     </div>
     <div class="session-item-meta">
-      ${activity ? `<span class="session-activity ${label ? (needsDecision(attention) ? 'goal-action' : attention.status === 'running' ? 'running' : '') : escapeAttr(s.activity)}" title="${escapeAttr(attention?.reason || '')}">${escapeAttr(activity)}</span>` : `<span class="session-dots">${dotsHtml}</span>`}
-      ${s.executionRootId && s.executionRootId !== 'primary' ? `<span class="session-wt-badge${s.worktreeAvailable === false ? ' removed' : ''}" title="${escapeAttr(s.worktreeBranch || s.executionRootId)}">${escapeAttr((s.worktreeBranch || s.executionRootId).replace(/^(?:brain)?stormic\//, ''))}${s.worktreeAvailable === false ? '·已移除' : ''}</span>` : ''}
-      <span>${s.forkedFrom ? `⑂ #${String(s.forkedFrom.seq).padStart(3, '0')} · ` : ''}${s.messageCount || 0}条 · ${formatCompactSessionTime(s.updatedAt)}</span>
+      ${activity ? `<span class="session-activity ${label ? (needsDecision(attention) ? 'goal-action' : attention.status === 'running' ? 'running' : '') : escapeAttr(s.activity)}" title="${escapeAttr(systemText(attention?.reason) || '')}">${escapeAttr(activity)}</span>` : `<span class="session-dots">${dotsHtml}</span>`}
+      ${s.executionRootId && s.executionRootId !== 'primary' ? `<span class="session-wt-badge${s.worktreeAvailable === false ? ' removed' : ''}" title="${escapeAttr(s.worktreeBranch || s.executionRootId)}">${escapeAttr((s.worktreeBranch || s.executionRootId).replace(/^(?:brain)?stormic\//, ''))}${s.worktreeAvailable === false ? '·' + t('已移除') : ''}</span>` : ''}
+      <span>${s.forkedFrom ? `⑂ #${String(s.forkedFrom.seq).padStart(3, '0')} · ` : ''}${s.messageCount || 0}${t('条')} · ${formatCompactSessionTime(s.updatedAt)}</span>
     </div>
   `;
   item.tabIndex = 0;
@@ -202,7 +203,7 @@ function buildSessionCard(s, { workspaceId = state.workspaceId, isCurrentWorkspa
     const badge = item.querySelector('.session-wt-badge');
     if (badge) badge.title = state.worktree.rootPath || state.cwd || badge.title;
   }
-  item.querySelector('.session-item-title').textContent = s.displayTitle || '新讨论室';
+  item.querySelector('.session-item-title').textContent = s.displayTitle && s.displayTitle !== '新讨论室' ? s.displayTitle : t('新讨论室');
 
   item.addEventListener('click', async (e) => {
     const actBtn = e.target.closest('[data-act]');
@@ -212,19 +213,19 @@ function buildSessionCard(s, { workspaceId = state.workspaceId, isCurrentWorkspa
       if (act === 'mail' && state.workspaceId === workspaceId && state.sessionId === s.id) {
         openMail();
       } else if (act === 'copy-id') {
-        void copyToClipboard(s.id, `已复制 Session ID：${s.id}`);
+        void copyToClipboard(s.id, `${t('已复制 Session ID：')}${s.id}`);
       } else if (act === 'rename' && isCurrentWorkspace) {
         state.renamingSessionId = s.id;
         renderSessionList();
       } else if (act === 'delete' && isCurrentWorkspace) {
         const busy = s.activity === 'running' || s.activity === 'waiting' || (isActive && state.isBusy);
         const details = [
-          (s.displayTitle || '新讨论室') + ' · ' + (s.messageCount || 0) + ' 条消息',
-          s.id, '将永久删除本讨论室及其聊天记录。',
+          (s.displayTitle || t('新讨论室')) + ' · ' + (s.messageCount || 0) + t(' 条消息'),
+          s.id, t('将永久删除本讨论室及其聊天记录。'),
         ];
-        if (busy) details.push('进行中的任务也会中止。');
-        if (s.hasMail) details.push('双方信箱中的关联记录会被清除，其他讨论室已生成的回答仍会保留。');
-        if (!await confirmImpact('删除讨论室？', details.join('\n'), '永久删除')) return;
+        if (busy) details.push(t('进行中的任务也会中止。'));
+        if (s.hasMail) details.push(t('双方信箱中的关联记录会被清除，其他讨论室已生成的回答仍会保留。'));
+        if (!await confirmImpact(t('删除讨论室？'), details.join('\n'), t('永久删除'))) return;
         try {
           await apiFetch(`/api/sessions/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
         } catch (err) {
@@ -255,10 +256,10 @@ function buildSessionCard(s, { workspaceId = state.workspaceId, isCurrentWorkspa
 let attentionWorkspace;
 let deadlineTimer;
 function attentionLabel(a) {
-  if (a?.status === 'wait_external') return a.timeoutAt <= Date.now() ? '评测超时' : '等待评测';
-  if (a?.status === 'wait_human') return '等你决定';
-  if (a?.status === 'running') return '执行中';
-  if (a?.status === 'paused') return '已暂停';
+  if (a?.status === 'wait_external') return a.timeoutAt <= Date.now() ? t('评测超时') : t('等待评测');
+  if (a?.status === 'wait_human') return t('等你决定');
+  if (a?.status === 'running') return t('执行中');
+  if (a?.status === 'paused') return t('已暂停');
   return '';
 }
 
@@ -281,7 +282,7 @@ function renderAttentionFilter() {
   const active = attentionWorkspace !== undefined;
   button.classList.toggle('hidden', !pending.length);
   button.setAttribute('aria-pressed', String(active));
-  button.textContent = active ? '显示全部讨论室' : pending.length + ' 个讨论室需要处理';
+  button.textContent = active ? t('显示全部讨论室') : isEnglish() ? `Rooms needing attention: ${pending.length}` : pending.length + ' 个讨论室需要处理';
   button.onclick = () => {
     attentionWorkspace = active ? undefined : (state.workspaceId || 'current');
     if (!active && state.sessionFilter) {
@@ -329,7 +330,7 @@ export function renderSessionList() {
     list.unshift({
       id: state.sessionId,
       displayTitle: state.sessionTitle || '新讨论室',
-      preview: '尚无对话内容',
+      preview: t('尚无对话内容'),
       messageCount: state.messages.length,
       participants: [],
       updatedAt: Date.now(),
@@ -351,7 +352,7 @@ export function renderSessionList() {
 
   el.sessionList.innerHTML = '';
   if (filtered.length === 0) {
-    el.sessionList.innerHTML = '<div class="session-empty">没有匹配的会话记录</div>';
+    el.sessionList.innerHTML = `<div class="session-empty">${t('没有匹配的会话记录')}</div>`;
     return;
   }
 
@@ -394,10 +395,10 @@ function getAgentQuickIssue(agent, doctor) {
   if (!doctor.ok) {
     return {
       severity: 'error',
-      badge: '异常',
+      badge: t('异常'),
       kind: 'cli-error',
-      title: `CLI 连接异常：${doctor.error || '未检测到可用命令'}（点击排查修复）`,
-      message: doctor.error || doctor.detail || '未检测到可用 CLI，可点击下方按钮重新检测或直接浏览选择可执行文件。',
+      title: `${t('CLI 连接异常：')}${systemText(doctor.error) || t('未检测到可用命令')}${t('（点击排查修复）')}`,
+      message: systemText(doctor.error) || systemText(doctor.detail) || t('未检测到可用 CLI，可点击下方按钮重新检测或直接浏览选择可执行文件。'),
     };
   }
   const codexCaps = doctor.codexCapabilities;
@@ -412,10 +413,10 @@ function getAgentQuickIssue(agent, doctor) {
       severity: 'warn',
       badge: 'Hook',
       kind: 'hook-install',
-      title: 'Codex 步间实时插话 Hook 未配置，点击一键配置',
+      title: t('Codex 步间实时插话 Hook 未配置，点击一键配置'),
       message: codexCaps.hookStatus === 'not-configured'
-        ? '当前工作区未配置 .codex/hooks.json，步间插话会退化为回合结束接力。'
-        : '现有 .codex/hooks.json 未包含 Stormic 信箱脚本。',
+        ? t('当前工作区未配置 .codex/hooks.json，步间插话会退化为回合结束接力。')
+        : t('现有 .codex/hooks.json 未包含 Stormic 信箱脚本。'),
     };
   }
   if (
@@ -428,29 +429,29 @@ function getAgentQuickIssue(agent, doctor) {
       severity: 'warn',
       badge: 'Hook',
       kind: 'hook-install',
-      title: 'AGY 步间实时插话 Hook 待配置，点击一键安装',
+      title: t('AGY 步间实时插话 Hook 待配置，点击一键安装'),
       message: agyCaps.hookStatus === 'not-configured'
-        ? '尚未安装 AGY 步间实时插话插件，可一键安装到用户全局插件目录（零仓库侵入）。'
-        : 'AGY 步间插件需更新以支持 PreToolUse 紧急拦截。',
+        ? t('尚未安装 AGY 步间实时插话插件，可一键安装到用户全局插件目录（零仓库侵入）。')
+        : t('AGY 步间插件需更新以支持 PreToolUse 紧急拦截。'),
     };
   }
   if (agent.adapter === 'agy' && agyCaps?.hookStatus === 'disabled') {
     return {
       severity: 'warn',
-      badge: '插件禁用',
+      badge: t('插件禁用'),
       kind: 'agy-enable',
       command: agyEnableCommand(agyCaps),
-      title: 'AGY 插话插件已被禁用，点击查看启用命令',
-      message: '全局插话插件当前处于禁用状态，启用后即可支持步间实时插话。',
+      title: t('AGY 插话插件已被禁用，点击查看启用命令'),
+      message: t('全局插话插件当前处于禁用状态，启用后即可支持步间实时插话。'),
     };
   }
   if (codexCaps?.hookStatus === 'untrusted' && codexCaps?.projectTrustState !== 'untrusted') {
     return {
       severity: 'warn',
-      badge: '未信任',
+      badge: t('未信任'),
       kind: 'codex-trust',
-      title: '当前目录尚未被 Codex 信任，步间 Hook 暂未生效',
-      message: 'Codex 尚未信任当前工作区，步间插话已回退为回合结束接力。在当前目录终端运行一次信任命令即可启用。',
+      title: t('当前目录尚未被 Codex 信任，步间 Hook 暂未生效'),
+      message: t('Codex 尚未信任当前工作区，步间插话已回退为回合结束接力。在当前目录终端运行一次信任命令即可启用。'),
     };
   }
   return null;
@@ -470,7 +471,7 @@ async function installHookForAgent(agent) {
     void runDoctorCheck(true);
   }
   if (data.result?.warning) toast(data.result.warning, 'info');
-  else toast(data.result?.message || '已配置步间实时插话 Hook');
+  else toast(data.result?.message || t('已配置步间实时插话 Hook'));
 }
 
 export function renderNodesAndInspector() {
@@ -482,10 +483,12 @@ export function renderNodesAndInspector() {
   el.cfgFallback.value = state.config.fallbackTarget;
   el.cfgConcurrency.value = state.workspaceConcurrency || state.config.workspaceConcurrency || 'serial';
   const shared = el.cfgConcurrency.value === 'shared';
-  document.getElementById('concurrency-summary').textContent = shared ? '共享并行' : '串行保护';
+  document.getElementById('concurrency-summary').textContent = shared ? t('共享并行') : t('串行保护');
   document.getElementById('concurrency-risk').hidden = !shared;
   renderHops();
   renderGoalSetting();
+  document.getElementById('memory-summary').textContent = t(state.projectMemory?.enabled === false ? t('项目记忆已关闭') : t('项目记忆已开启'));
+  document.getElementById('inspector-title').textContent = document.querySelector('.insp-pane:not([hidden])')?.getAttribute('aria-label') || t('讨论面板');
   const checks = document.getElementById('checks-summary');
   const reports = agents.map(agent => state.doctorById.get(agent.id)).filter(Boolean);
   const failed = reports.filter(report => !report.ok).length;
@@ -497,10 +500,10 @@ export function renderNodesAndInspector() {
     checksDot.classList.toggle('is-error', hasErrorIssue);
   }
   checks.classList.toggle('error', failed > 0);
-  checks.textContent = !agents.length ? '暂无成员'
-    : failed ? failed + ' 位成员异常'
-    : reports.length < agents.length ? (agents.length - reports.length) + ' 位未检查'
-    : agents.length + ' 位成员可用';
+  checks.textContent = !agents.length ? t('暂无成员')
+    : failed ? failed + t(' 位成员异常')
+    : reports.length < agents.length ? (agents.length - reports.length) + t(' 位未检查')
+    : agents.length + t(' 位成员可用');
   const memberOffset = el.nodePills.scrollLeft;
   const members = document.createDocumentFragment();
   const synth = el.rtSynth.value;
@@ -525,15 +528,15 @@ export function renderNodesAndInspector() {
     pill.className = `node-pill ${activeTurn ? 'running' : ''} ${issue ? `has-issue has-${issue.severity}` : ''}`.trim();
     pill.dataset.agentId = agent.id;
     pill.style.setProperty('--node-color', color);
-    const docTag = doctor ? (doctor.ok ? `(${doctor.version || 'ready'})` : '(离线)') : '';
+    const docTag = doctor ? (doctor.ok ? `(${doctor.version || 'ready'})` : t('(离线)')) : '';
     const effort = agent.reasoningEffort || 'auto';
     const effOptions = state.effortOptionsByAdapter?.[agent.adapter] || ['auto'];
     const showEffortBadge = effOptions.length > 1;
-    const shiftHint = visual.colorAutoShifted ? `\n[色彩避让] 与「${visual.conflictWithName}」配置同色，已自动区分显示` : '';
-    pill.title = `${agent.name} ${docTag} ${agent.model ? `[${agent.model}] ` : ''}— 单击 @ 提及 · 右键配置智能体\n${agent.role || ''}${shiftHint}${doctor?.detail ? `\n${doctor.detail}` : ''}`;
+    const shiftHint = visual.colorAutoShifted ? `\n${t('[色彩避让] 与「')}${visual.conflictWithName}${t('」配置同色，已自动区分显示')}` : '';
+    pill.title = `${agent.name} ${docTag} ${agent.model ? `[${agent.model}] ` : ''}— ${isEnglish() ? 'Click to mention · Right-click to configure' : '单击 @ 提及 · 右键配置智能体'}\n${agent.role || ''}${shiftHint}${doctor?.detail ? `\n${systemText(doctor.detail)}` : ''}`;
 
     const fast = agent.adapter === 'codex' && agent.codexServiceTier === 'fast';
-    const tuning = agent.adapter === 'codex' ? '调整思考强度与速度' : '调整思考强度';
+    const tuning = agent.adapter === 'codex' ? t('调整思考强度与速度') : t('调整思考强度');
     const effortHtml = showEffortBadge
       ? `<button type="button" class="pill-effort ${effort === 'auto' && !fast ? 'is-auto' : ''}" title="${tuning} · ${escapeAttr(effort)}">${fast ? 'Fast ' : ''}${effort === 'auto' ? '<svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>' : escapeAttr(effort)}</button>`
       : '';
@@ -566,7 +569,7 @@ export function renderNodesAndInspector() {
 
     const opt = document.createElement('option');
     opt.value = agent.id;
-    opt.textContent = `综合: ${agent.name}`;
+    opt.textContent = `${t('综合')}: ${agent.name}`;
     el.rtSynth.appendChild(opt);
 
     appendDoctorRow(agent, doctor);
@@ -574,8 +577,8 @@ export function renderNodesAndInspector() {
   if (synth && agents.some(a => a.id === synth)) el.rtSynth.value = synth;
   if (!agents.length) {
     el.doctorResults.textContent = allAgents.length
-      ? '当前讨论室未加入成员，点击输入框「编辑智能体」勾选后可查看。'
-      : '添加智能体后可检查连接。';
+      ? t('当前讨论室未加入成员，点击输入框「编辑智能体」勾选后可查看。')
+      : t('添加智能体后可检查连接。');
   }
   el.nodePills.replaceChildren(members);
   el.nodePills.scrollLeft = memberOffset;
@@ -585,8 +588,8 @@ export function renderNodesAndInspector() {
 function appendDoctorRow(agent, doctor) {
   const check = document.createElement('div');
   check.className = 'doctor-row';
-  const status = !doctor ? '未检查' : doctor.ok ? '可用' : '异常';
-  const detail = doctor && !doctor.ok ? doctor.error || doctor.detail : '';
+  const status = !doctor ? t('未检查') : doctor.ok ? t('可用') : t('异常');
+  const detail = doctor && !doctor.ok ? systemText(doctor.error) || systemText(doctor.detail) : '';
   const codexCaps = doctor?.codexCapabilities;
   const agyCaps = doctor?.agyCapabilities;
   const showTrustGuide = codexCaps?.hookStatus === 'untrusted' && codexCaps?.projectTrustState !== 'untrusted';
@@ -604,13 +607,13 @@ function appendDoctorRow(agent, doctor) {
 
   let hookHintHtml = '';
   if (needCodexHookInstall) {
-    hookHintHtml = `<div class="insp-trust-hint"><span>${codexCaps.hookStatus === 'not-configured' ? '未配置步间 Hook · 收尾接力' : '未包含 Stormic 信箱脚本'}</span><button type="button" class="insp-trust-btn insp-hook-install-btn">一键配置 Hook</button></div>`;
+    hookHintHtml = `<div class="insp-trust-hint"><span>${codexCaps.hookStatus === 'not-configured' ? t('未配置步间 Hook · 收尾接力') : t('未包含 Stormic 信箱脚本')}</span><button type="button" class="insp-trust-btn insp-hook-install-btn">${t('一键配置 Hook')}</button></div>`;
   } else if (needAgyHookInstall) {
-    hookHintHtml = `<div class="insp-trust-hint"><span>${agyCaps.hookStatus === 'not-configured' ? '未配置步间 Hook · 收尾接力' : 'AGY Hook 需更新以启用紧急拦截'}</span><button type="button" class="insp-trust-btn insp-hook-install-btn">一键配置 Hook</button></div>`;
+    hookHintHtml = `<div class="insp-trust-hint"><span>${agyCaps.hookStatus === 'not-configured' ? t('未配置步间 Hook · 收尾接力') : t('AGY Hook 需更新以启用紧急拦截')}</span><button type="button" class="insp-trust-btn insp-hook-install-btn">${t('一键配置 Hook')}</button></div>`;
   } else if (showAgyDisabledHint) {
-    hookHintHtml = `<div class="insp-trust-hint"><span>全局插话插件已禁用</span><button type="button" class="insp-trust-btn insp-agy-enable-btn" title="复制启用命令到剪贴板">复制启用命令</button></div>`;
+    hookHintHtml = `<div class="insp-trust-hint"><span>${t('全局插话插件已禁用')}</span><button type="button" class="insp-trust-btn insp-agy-enable-btn" title="${t('复制启用命令到剪贴板')}">${t('复制启用命令')}</button></div>`;
   } else if (showTrustGuide) {
-    hookHintHtml = `<div class="insp-trust-hint"><span>已改为回合结束后接力</span><button type="button" class="insp-trust-btn insp-codex-trust-btn" title="复制一次性授权命令到剪贴板">复制授权命令</button></div>`;
+    hookHintHtml = `<div class="insp-trust-hint"><span>${t('已改为回合结束后接力')}</span><button type="button" class="insp-trust-btn insp-codex-trust-btn" title="${t('复制一次性授权命令到剪贴板')}">${t('复制授权命令')}</button></div>`;
   }
 
   check.innerHTML = `<div><span>${escapeAttr(agent.name)}</span><span class="health ${doctor && !doctor.ok ? 'error' : ''}">${status}</span></div>
@@ -619,11 +622,11 @@ function appendDoctorRow(agent, doctor) {
   check.querySelector('.insp-codex-trust-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const cmd = `codex exec --trust --skip-git-repo-check "ok"`;
-    void copyToClipboard(cmd, '已复制授权命令，请在当前工作区终端运行一次后点「重新检查」刷新');
+    void copyToClipboard(cmd, t('已复制授权命令，请在当前工作区终端运行一次后点「重新检查」刷新'));
   });
   check.querySelector('.insp-agy-enable-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    void copyToClipboard(agyEnableCommand(agyCaps), '已复制启用命令，请在终端运行后点「重新检查」刷新');
+    void copyToClipboard(agyEnableCommand(agyCaps), t('已复制启用命令，请在终端运行后点「重新检查」刷新'));
   });
   check.querySelector('.insp-hook-install-btn')?.addEventListener('click', async (e) => {
     e.stopPropagation();
@@ -643,7 +646,7 @@ function appendDoctorRow(agent, doctor) {
         void runDoctorCheck(true);
       }
       if (data.result?.warning) toast(data.result.warning, 'info');
-      else toast(data.result?.message || '已配置步间实时插话 Hook');
+      else toast(data.result?.message || t('已配置步间实时插话 Hook'));
     } catch (err) {
       btn.disabled = false;
       toast(err.message, 'error');
@@ -660,7 +663,7 @@ export function renderDecisionLedger() {
 
   if (!ledger) {
     el.inspLedger.innerHTML =
-      '<div class="log-empty">圆桌讨论或总结后，这里会列出共识、分歧和行动项。</div>';
+      `<div class="log-empty">${t('圆桌讨论或总结后，这里会列出共识、分歧和行动项。')}</div>`;
     return;
   }
 
@@ -676,28 +679,28 @@ export function renderDecisionLedger() {
 
   const metaLine = [ledger.sourcePhase, ledger.topic].filter(Boolean).join(' · ');
   const fallbackHtml = ledger.rawExcerpt
-    ? `<div class="ledger-group"><div class="ledger-label">${ledger.parseFallback ? '原始纪要保留' : '未归类原文保留'}</div><div class="ledger-raw">${escapeAttr(ledger.rawExcerpt)}</div></div>`
+    ? `<div class="ledger-group"><div class="ledger-label">${ledger.parseFallback ? t('原始纪要保留') : t('未归类原文保留')}</div><div class="ledger-raw">${escapeAttr(ledger.rawExcerpt)}</div></div>`
     : '';
 
   el.inspLedger.innerHTML = `
     ${metaLine ? `<div class="ledger-meta">${escapeAttr(metaLine)}</div>` : ''}
-    ${renderGroup('核心共识', ledger.consensus)}
-    ${renderGroup('保留分歧', ledger.disagreements)}
-    ${renderGroup('推翻条件', ledger.falsificationConditions)}
-    ${renderGroup('行动项', ledger.actionItems)}
+    ${renderGroup(t('核心共识'), ledger.consensus)}
+    ${renderGroup(t('保留分歧'), ledger.disagreements)}
+    ${renderGroup(t('推翻条件'), ledger.falsificationConditions)}
+    ${renderGroup(t('行动项'), ledger.actionItems)}
     ${fallbackHtml}
   `;
 }
 
 const memoryDrafts = new Map();
 
-export function renderProjectMemory() {
+export function renderProjectMemory({ reload = true } = {}) {
   if (!el.inspMemory) return;
   const pm = state.projectMemory || { content: '', enabled: true, truncated: false };
-  document.getElementById('memory-summary').textContent = pm.enabled === false ? '项目记忆已关闭' : '项目记忆已开启';
+  document.getElementById('memory-summary').textContent = t(pm.enabled === false ? t('项目记忆已关闭') : t('项目记忆已开启'));
   const draft = state.sessionId && memoryDrafts.get(state.workspaceId);
   const changed = draft && draft.baseRevision !== (pm.revision ?? null);
-  refreshMemories();
+  if (reload) refreshMemories();
   const notice = document.getElementById('memory-conflict');
   notice.hidden = !changed;
   el.btnSaveMemory.disabled = Boolean(changed || draft?.saving);
@@ -708,7 +711,7 @@ export function renderProjectMemory() {
   }
   el.btnEditMemory.classList.toggle('hidden', Boolean(!state.sessionId || draft));
   el.btnPromoteLedger.disabled = pm.enabled === false || state.strictBlind;
-  document.getElementById('memory-scope').textContent = state.executionRootId === 'primary' ? '主目录共享' : '仅当前工作树';
+  document.getElementById('memory-scope').textContent = state.executionRootId === 'primary' ? t('主目录共享') : t('仅当前工作树');
   if (draft && !changed) {
     el.inspMemory.classList.add('hidden');
     el.memoryEditor?.classList.remove('hidden');
@@ -719,11 +722,11 @@ export function renderProjectMemory() {
   const text = (pm.content || '').trim();
   if (!text) {
     el.inspMemory.innerHTML =
-      '<div class="log-empty">暂无手写规范。可填写所有工作树都适用的长期约定。</div>';
+      `<div class="log-empty">${t('暂无手写规范。可填写所有工作树都适用的长期约定。')}</div>`;
     return;
   }
   el.inspMemory.innerHTML = `<pre class="memory-preview">${escapeAttr(text)}</pre>${
-    pm.truncated ? '<div class="memory-trunc-note">预览与模型注入仅含前 3000 字符内的内容。编辑可查看全文。</div>' : ''
+    pm.truncated ? '<div class="memory-trunc-note">' + t('预览与模型注入仅含前 3000 字符内的内容。编辑可查看全文。') + '</div>' : ''
   }`;
 }
 
@@ -732,11 +735,11 @@ export function renderVerifiers() {
   if (el.rtVerifier) {
     const prev = el.rtVerifier.value;
     const autoDefault = verifiers.find((v) => v.autoInRoundtable)?.id || 'none';
-    el.rtVerifier.innerHTML = `<option value="none">证据锚定: 关闭</option>`;
+    el.rtVerifier.innerHTML = `<option value="none">${t('证据锚定: 关闭')}</option>`;
     for (const v of verifiers) {
       const opt = document.createElement('option');
       opt.value = v.id;
-      opt.textContent = `证据: ${v.name}`;
+      opt.textContent = `${t('证据')}: ${verifierName(v)}`;
       el.rtVerifier.appendChild(opt);
     }
     const targetVal = prev && [...el.rtVerifier.options].some((o) => o.value === prev) ? prev : autoDefault;
@@ -756,10 +759,10 @@ export function renderVerifiers() {
     row.className = 'verifier-row';
     row.innerHTML = `
       <div class="verifier-meta">
-        <div class="verifier-name">${escapeAttr(v.name)} <span class="verifier-tag">${v.source === 'config' ? '配置' : '自动'}</span></div>
+        <div class="verifier-name">${escapeAttr(verifierName(v))} <span class="verifier-tag">${v.source === 'config' ? t('已配置') : t('自动')}</span></div>
         <div class="verifier-cmd">${escapeAttr(v.command)}</div>
       </div>
-      <button type="button" class="btn-util-act verifier-run-btn" ${busy ? 'disabled' : ''} title="运行命令并在会话中显示结果">运行</button>
+      <button type="button" class="btn-util-act verifier-run-btn" ${busy ? 'disabled' : ''} title="${t('运行命令并在会话中显示结果')}">${t('运行')}</button>
     `;
     row.querySelector('.verifier-run-btn')?.addEventListener('click', async () => {
       try {
@@ -778,7 +781,7 @@ export function renderVerifiers() {
     const start = document.createElement('button');
     start.type = 'button';
     start.className = 'mini-link';
-    start.textContent = '配置自主推进';
+    start.textContent = t('配置自主推进');
     start.onclick = () => openGoalStart();
     el.inspVerifiers.append(start);
   }
@@ -786,7 +789,7 @@ export function renderVerifiers() {
 
 export async function runDoctorCheck(silent = false) {
   el.btnDoctor.disabled = true;
-  el.btnDoctor.textContent = '检查中…';
+  el.btnDoctor.textContent = t('检查中…');
   try {
     const data = await apiFetch('/api/doctor');
     for (const r of data.reports || []) {
@@ -795,13 +798,13 @@ export async function runDoctorCheck(silent = false) {
     renderNodesAndInspector();
     if (!silent) {
       const okCount = (data.reports || []).filter((r) => r.health.ok).length;
-      toast(`检查完成，${okCount}/${data.reports.length} 个智能体可用`);
+      toast(`${t('检查完成，')}${okCount}/${data.reports.length} ${t('个智能体可用')}`);
     }
   } catch (err) {
-    if (!silent) toast(`自检失败：${err.message}`, 'error');
+    if (!silent) toast(`${t('自检失败：')}${err.message}`, 'error');
   } finally {
     el.btnDoctor.disabled = false;
-    el.btnDoctor.textContent = '重新检查';
+    el.btnDoctor.textContent = t('重新检查');
   }
 }
 
@@ -829,7 +832,7 @@ function showInspectorPage(id = 'panel-rules', focus = true) {
     if (id === 'panel-memory') refreshMemories(true);
   }
   back.hidden = next === home;
-  document.getElementById('inspector-title').textContent = next.getAttribute('aria-label') || '讨论面板';
+  document.getElementById('inspector-title').textContent = next.getAttribute('aria-label') || t('讨论面板');
   syncInspectorTabs(next.id);
   if (focus) (next === home ? trigger || home.querySelector('button') : back).focus();
 }
@@ -878,7 +881,7 @@ function renderGoalSetting() {
 
 function renderHops() {
   const count = pendingHops.get(state.workspaceId)?.target ?? state.config.maxAutoHops;
-  el.cfgHopsVal.textContent = count ? count + ' 次' : '关闭';
+  el.cfgHopsVal.textContent = count ? count + (isEnglish() ? '' : ' 次') : t('关闭');
   document.getElementById('hops-less').disabled = count <= 0;
   document.getElementById('hops-more').disabled = count >= 20;
 }
@@ -908,7 +911,7 @@ async function changeHops(delta) {
 }
 
 export function clearTelemetry() {
-  el.telemetryLog.innerHTML = '<div class="log-empty">本次查看期间的接力和执行记录会显示在这里。</div>';
+  el.telemetryLog.innerHTML = '<div class="log-empty">' + t('本次查看期间的接力和执行记录会显示在这里。') + '</div>';
 }
 
 export function bindInspectorEvents() {
@@ -920,7 +923,7 @@ export function bindInspectorEvents() {
     renderGoalSetting();
     try {
       const { config } = await apiFetch('/api/config', { method: 'PATCH', body: JSON.stringify({ autoStartGoals }) });
-      if (config?.autoStartGoals !== autoStartGoals) throw new Error('未能保存免确认启动设置');
+      if (config?.autoStartGoals !== autoStartGoals) throw new Error(t('未能保存免确认启动设置'));
       if (workspace === state.workspaceId) state.config.autoStartGoals = autoStartGoals;
     } catch (err) {
       if (workspace === state.workspaceId) toast(err.message, 'error');
@@ -1004,7 +1007,7 @@ export function bindInspectorEvents() {
       });
       closeNewSessionPopover(false);
       closeMobileSessions();
-      toast(directoryOpts.directoryMode === 'worktree' ? '已开启独立工作树讨论室' : '已开启新讨论室');
+      toast(directoryOpts.directoryMode === 'worktree' ? t('已开启独立工作树讨论室') : t('已开启新讨论室'));
       requestAnimationFrame(() => el.msgInput?.focus({ preventScroll: true }));
     } catch (err) {
       toast(err.message, 'error');
@@ -1040,25 +1043,25 @@ export function bindInspectorEvents() {
 
     const wsSelectHtml = showWsSelect
       ? `
-        <section class="room-folders" aria-label="工作区">
-          <div class="picker-head"><span class="picker-title">工作区</span></div>
+        <section class="room-folders" aria-label="${t('工作区')}">
+          <div class="picker-head"><span class="picker-title">${t('工作区')}</span></div>
           <div id="new-room-workspaces"></div>
           <button type="button" class="room-folder room-folder-add" id="btn-room-add-workspace" aria-haspopup="dialog">
-            <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>添加工作区
+            <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>${t('添加工作区')}
           </button>
         </section>
       `
       : '';
     const dirModeHtml = showDirMode
       ? `
-        <section class="room-dir-section" aria-label="工作目录">
-          <div class="picker-head"><span class="picker-title">工作目录</span></div>
+        <section class="room-dir-section" aria-label="${t('工作目录')}">
+          <div class="picker-head"><span class="picker-title">${t('工作目录')}</span></div>
           <div class="room-dir-mode" id="new-room-dir-mode">
             <button type="button" class="room-dir-btn" data-dir-mode="primary" aria-pressed="true">
-              <span>当前目录</span><small>共用目录</small>
+              <span>${t('当前目录')}</span><small>${t('共用目录')}</small>
             </button>
             <button type="button" class="room-dir-btn" data-dir-mode="worktree" aria-pressed="false">
-              <span>独立工作树</span><small>自动建分支</small>
+              <span>${t('独立工作树')}</span><small>${t('自动建分支')}</small>
             </button>
           </div>
           <div class="wt-preview-card hidden" id="new-room-wt-preview"></div>
@@ -1070,12 +1073,12 @@ export function bindInspectorEvents() {
       ${wsSelectHtml}
       ${dirModeHtml}
       <div class="picker-head">
-        <span class="picker-title">参与讨论的智能体</span>
+        <span class="picker-title">${t('参与讨论的智能体')}</span>
         ${allAgents.length > 0 ? '<button type="button" class="mini-link" id="btn-new-room-toggle-all"></button>' : ''}
       </div>
       <div class="picker-list" id="new-room-picker-list"></div>
       <div class="picker-foot">
-        <button type="button" class="mini-link" id="btn-cancel-new-session">取消</button>
+        <button type="button" class="mini-link" id="btn-cancel-new-session">${t('取消')}</button>
         <button type="button" class="picker-btn-primary" id="btn-confirm-new-session"></button>
       </div>
     `;
@@ -1095,7 +1098,7 @@ export function bindInspectorEvents() {
       const wtBtn = dirModeBox.querySelector('[data-dir-mode="worktree"]');
       if (wtBtn) {
         wtBtn.disabled = !onCurrentWs;
-        wtBtn.title = onCurrentWs ? '基于当前 Git HEAD 新建隔离工作树与专属分支' : '跨工作区新建时请先进入该工作区再创建独立工作树';
+        wtBtn.title = onCurrentWs ? t('基于当前 Git HEAD 新建隔离工作树与专属分支') : t('跨工作区新建时请先进入该工作区再创建独立工作树');
       }
       if (!onCurrentWs && dirMode === 'worktree') {
         dirMode = 'primary';
@@ -1113,16 +1116,16 @@ export function bindInspectorEvents() {
       wtPreviewBox.classList.remove('hidden');
       wtPreviewBox.classList.toggle('err', Boolean(wtError || (wtPreview && !wtPreview.eligible)));
       if (wtLoading) {
-        wtPreviewBox.innerHTML = '正在检查 Git 仓库基准…';
+        wtPreviewBox.innerHTML = t('正在检查 Git 仓库基准…');
       } else if (wtError) {
         wtPreviewBox.textContent = wtError;
       } else if (wtPreview && !wtPreview.eligible) {
-        wtPreviewBox.textContent = wtPreview.reason || '当前目录不可创建独立工作树';
+        wtPreviewBox.textContent = t(wtPreview.reason) || t('当前目录不可创建独立工作树');
       } else if (wtPreview) {
         wtPreviewBox.innerHTML = `
-          <div>基准：<code>${escapeAttr(wtPreview.baseBranch)}</code> @ ${escapeAttr(String(wtPreview.baseOid || '').slice(0, 7))}</div>
-          <div>新分支：<code>${escapeAttr(wtPreview.proposedBranch)}</code></div>
-          ${wtPreview.dirtyCount ? `<div class="wt-preview-warn">当前有 ${wtPreview.dirtyCount} 项未提交改动，不会带入独立工作树。</div>` : ''}
+          <div>${t('基准：')}<code>${escapeAttr(wtPreview.baseBranch)}</code> @ ${escapeAttr(String(wtPreview.baseOid || '').slice(0, 7))}</div>
+          <div>${t('新分支：')}<code>${escapeAttr(wtPreview.proposedBranch)}</code></div>
+          ${wtPreview.dirtyCount ? `<div class="wt-preview-warn">${t('当前有')} ${wtPreview.dirtyCount} ${t('项未提交改动，不会带入独立工作树。')}</div>` : ''}
         `;
       }
     };
@@ -1130,10 +1133,10 @@ export function bindInspectorEvents() {
     const syncControls = () => {
       if (toggleAllBtn) {
         const allChecked = allAgents.length > 0 && selected.size === allAgents.length;
-        toggleAllBtn.textContent = allChecked ? '清空' : '全选';
+        toggleAllBtn.textContent = allChecked ? t('清空') : t('全选');
       }
-      const memberLabel = selected.size > 0 ? `(${selected.size})` : '空白室';
-      confirmBtn.textContent = dirMode === 'worktree' ? `创建工作树 ${memberLabel}` : (selected.size > 0 ? `创建 (${selected.size})` : '创建空白室');
+      const memberLabel = selected.size > 0 ? `(${selected.size})` : t('空白室');
+      confirmBtn.textContent = dirMode === 'worktree' ? `${t('创建工作树')} ${memberLabel}` : (selected.size > 0 ? `${t('创建')} (${selected.size})` : t('创建空白室'));
       confirmBtn.disabled =
         dirMode === 'worktree' && (wtLoading || Boolean(wtError) || !wtPreview?.eligible || !wtPreview?.previewToken);
     };
@@ -1206,7 +1209,7 @@ export function bindInspectorEvents() {
     }
 
     if (allAgents.length === 0) {
-      listEl.innerHTML = '<div class="picker-empty">暂无已配置智能体，将创建空白讨论室</div>';
+      listEl.innerHTML = '<div class="picker-empty">' + t('暂无已配置智能体，将创建空白讨论室') + '</div>';
     } else {
       for (const agent of allAgents) {
         const visual = resolveAgentVisual(agent.id);
@@ -1306,7 +1309,7 @@ export function bindInspectorEvents() {
 
   el.btnCopySessionId?.addEventListener('click', () => {
     if (!state.sessionId) return;
-    void copyToClipboard(state.sessionId, `已复制 Session ID：${state.sessionId}`);
+    void copyToClipboard(state.sessionId, `${t('已复制 Session ID：')}${state.sessionId}`);
   });
 
   el.btnSessionTitle.addEventListener('click', () => {
@@ -1327,7 +1330,7 @@ export function bindInspectorEvents() {
         method: 'PATCH',
         body: JSON.stringify({ fallbackTarget: el.cfgFallback.value }),
       });
-      toast('已保存默认回复成员');
+      toast(t('已保存默认回复成员'));
     } catch (err) {
       el.cfgFallback.value = state.config.fallbackTarget;
       toast(err.message, 'error');
@@ -1337,7 +1340,7 @@ export function bindInspectorEvents() {
   const applyWorkspaceConcurrency = async (nextMode) => {
     const prevMode = state.workspaceConcurrency || state.config?.workspaceConcurrency || 'serial';
     if (nextMode === 'shared' && prevMode !== nextMode &&
-        !window.confirm('开启共享并行后，不同讨论室可同时写入同一目录，可能互相覆盖。重叠回合将禁用单独回滚。确定开启吗？')) {
+        !window.confirm(t('开启共享并行后，不同讨论室可同时写入同一目录，可能互相覆盖。重叠回合将禁用单独回滚。确定开启吗？'))) {
       el.cfgConcurrency.value = prevMode;
       return;
     }
@@ -1350,7 +1353,7 @@ export function bindInspectorEvents() {
       if (workspace !== state.workspaceId) return;
       state.workspaceConcurrency = nextMode;
       renderNodesAndInspector();
-      toast(nextMode === 'shared' ? '已开启共享并行' : '已开启串行保护');
+      toast(nextMode === 'shared' ? t('已开启共享并行') : t('已开启串行保护'));
     } catch (err) {
       if (workspace === state.workspaceId && el.cfgConcurrency) el.cfgConcurrency.value = prevMode;
       toast(err.message, 'error');
@@ -1376,8 +1379,8 @@ export function bindInspectorEvents() {
       const res = await apiFetch('/api/memory/promote', { method: 'POST', body: '{}' });
       toast(
         res.addedCount > 0
-          ? `新增 ${res.addedCount} 条待确认记忆`
-          : '没有新增候选，请检查记忆开关与已有条目',
+          ? `${t('新增')} ${res.addedCount} ${t('条待确认记忆')}`
+          : t('没有新增候选，请检查记忆开关与已有条目'),
       );
     } catch (err) {
       toast(err.message, 'error');
@@ -1438,7 +1441,7 @@ export function bindInspectorEvents() {
       memoryDrafts.delete(id);
       if (state.workspaceId !== id) return;
       state.projectMemory = { ...state.projectMemory, ...memory };
-      toast('已保存项目级长期记忆');
+      toast(t('已保存项目级长期记忆'));
     } catch (err) {
       if (state.workspaceId !== id) return;
       toast(err.message, 'error');
@@ -1455,7 +1458,7 @@ export function bindInspectorEvents() {
   el.btnPinLedger?.addEventListener('click', async () => {
     try {
       await apiFetch('/api/ledger/pin', { method: 'POST', body: JSON.stringify({}) });
-      toast('已将讨论结论钉入讨论背景');
+      toast(t('已将讨论结论钉入讨论背景'));
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -1464,7 +1467,7 @@ export function bindInspectorEvents() {
   el.btnClearLedger?.addEventListener('click', async () => {
     try {
       await apiFetch('/api/ledger', { method: 'DELETE' });
-      toast('已清空当前讨论结论');
+      toast(t('已清空当前讨论结论'));
     } catch (err) {
       toast(err.message, 'error');
     }

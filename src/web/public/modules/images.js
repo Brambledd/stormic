@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { prepareImageFile } from '../image-file.js';
 import { el, scopeKey, state, toast, viewParams } from './state.js';
 
@@ -21,7 +22,7 @@ function showImage(src, label) {
   const close = document.createElement('button');
   close.type = 'button';
   close.textContent = '×';
-  close.setAttribute('aria-label', '关闭图片');
+  close.setAttribute('aria-label', t('关闭图片'));
   dialog.append(img, close);
   dialog.onclick = () => dialog.close();
   dialog.onclose = () => {
@@ -49,13 +50,13 @@ function thumbnail(src, label) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'image-thumbnail';
-  button.title = '放大查看 ' + label;
+  button.title = t('放大查看 ') + label;
   const img = new Image();
   img.alt = label;
   img.loading = 'lazy';
   img.onerror = () => {
     button.disabled = true;
-    button.textContent = '图片不可用';
+    button.textContent = t('图片不可用');
   };
   img.src = src;
   button.append(img);
@@ -74,7 +75,7 @@ export function renderMessageImages(card, message) {
     const strip = document.createElement('div');
     strip.className = 'image-strip';
     message.images.slice(0, MAX_IMAGES).forEach((_, i) => {
-      strip.append(thumbnail('/api/images/' + encodeURIComponent(message.id) + '/' + i + '?' + params, '附图 ' + (i + 1)));
+      strip.append(thumbnail('/api/images/' + encodeURIComponent(message.id) + '/' + i + '?' + params, t('附图 ') + (i + 1)));
     });
     insertAfter.after(strip);
     insertAfter = strip;
@@ -88,7 +89,7 @@ export function renderMessageImages(card, message) {
       link.className = 'file-attach-chip';
       link.href = '/api/attachments/' + encodeURIComponent(message.id) + '/' + i + '?' + params;
       link.download = file.name || 'attachment';
-      link.title = `下载 ${file.name} (${formatFileSize(file.size)})`;
+      link.title = `${t('下载')} ${file.name} (${formatFileSize(file.size)})`;
 
       const badge = document.createElement('span');
       badge.className = 'file-ext-badge';
@@ -98,7 +99,7 @@ export function renderMessageImages(card, message) {
       meta.className = 'file-chip-meta';
       const nameEl = document.createElement('span');
       nameEl.className = 'file-chip-name';
-      nameEl.textContent = file.name || '未命名文件';
+      nameEl.textContent = file.name || t('未命名文件');
       const sizeEl = document.createElement('span');
       sizeEl.className = 'file-chip-size';
       sizeEl.textContent = formatFileSize(file.size);
@@ -141,7 +142,7 @@ function renderDraft() {
       tile.className = 'draft-image-tile';
       if (item.src) tile.append(thumbnail(item.src, item.name));
       else {
-        tile.textContent = item.error ? '读取失败' : '读取中';
+        tile.textContent = item.error ? t('读取失败') : t('读取中');
         tile.title = item.error || item.name;
       }
     } else {
@@ -157,7 +158,7 @@ function renderDraft() {
       nameEl.textContent = item.name;
       const sizeEl = document.createElement('span');
       sizeEl.className = 'file-chip-size';
-      sizeEl.textContent = item.error ? '读取失败' : item.ready ? formatFileSize(item.size) : '读取中...';
+      sizeEl.textContent = item.error ? t('读取失败') : item.ready ? formatFileSize(item.size) : t('读取中...');
       meta.append(nameEl, sizeEl);
       tile.append(badge, meta);
     }
@@ -165,7 +166,7 @@ function renderDraft() {
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '×';
-    remove.title = '移除 ' + item.name;
+    remove.title = t('移除 ') + item.name;
     remove.setAttribute('aria-label', remove.title);
     remove.onclick = () => {
       draftImages = draftImages.filter(image => image !== item);
@@ -218,7 +219,7 @@ async function loadAttachment(file, item) {
     item.data = dataUrl;
     item.ready = true;
   } catch {
-    item.error = '无法读取文件，请移除后重试。';
+    item.error = t('无法读取文件，请移除后重试。');
   } finally {
     // A late read may belong to another room or a removed item.
     if (draftImages.includes(item)) {
@@ -230,20 +231,20 @@ async function loadAttachment(file, item) {
 
 function addFiles(files) {
   if (!files.length) return;
-  if (state.composerMode !== 'free') return toast('请切回普通消息后添加附件。');
+  if (state.composerMode !== 'free') return toast(t('请切回普通消息后添加附件。'));
   if (draftImages.length + files.length > MAX_ATTACHMENTS) {
-    return toast(`一条消息最多添加 ${MAX_ATTACHMENTS} 个文件或图片。`, 'error');
+    return toast(`${t('一条消息最多添加')} ${MAX_ATTACHMENTS} ${t('个文件或图片。')}`, 'error');
   }
   if (files.some(file => file.size > MAX_ATTACHMENT_BYTES) ||
       [...draftImages, ...files].reduce((n, file) => n + file.size, 0) > MAX_TOTAL_BYTES) {
-    return toast('单个文件最大 10 MB，单条消息合计最大 20 MB。', 'error');
+    return toast(t('单个文件最大 10 MB，单条消息合计最大 20 MB。'), 'error');
   }
   for (const file of files) {
     const initialKind = /^image\/(png|jpeg|webp)$/i.test(file.type) ? 'image' : 'file';
     const item = {
       id: ++nextId,
       kind: initialKind,
-      name: file.name || '未命名文件',
+      name: file.name || t('未命名文件'),
       size: file.size,
       mime: file.type || 'application/octet-stream',
       ready: false,
@@ -266,7 +267,7 @@ export function bindImages(onChange) {
   picker.oncancel = () => { owner = undefined; };
   picker.onchange = () => {
     if (owner === undefined || scopeKey() === owner) addFiles([...picker.files]);
-    else toast('讨论室已切换，未添加附件。');
+    else toast(t('讨论室已切换，未添加附件。'));
     owner = undefined;
     picker.value = '';
   };

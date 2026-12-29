@@ -35,14 +35,14 @@
 #wf-title { display: flex; align-items: center; gap: 8px; font-size: 16px; margin-right: 10px; }
 #wf-library { flex: 1; max-width: 340px; }
 #workflow-dialog #wf-close { margin-left: auto; display: flex; padding: 8px; border-color: transparent; }
-#workflow-dialog #wf-run { background: var(--accent-ink); color: white; border-color: var(--accent-ink); padding: 10px 16px; }
+#workflow-dialog #wf-run { background: var(--accent-ink); color: var(--on-ink); border-color: var(--accent-ink); padding: 10px 16px; }
 #workflow-dialog #wf-run:hover:not(:disabled) { background: var(--text-primary); }
 .wf-body { display: grid; grid-template-columns: minmax(0,1fr) 300px; grid-template-rows: minmax(0,1fr); min-height: 0; }
 .wf-left { min-width: 0; display: grid; grid-template-rows: auto minmax(0,1fr); }
 .wf-toolbar { padding: 12px 18px; border-bottom: 1px solid var(--border-dim); }
 #wf-agent { max-width: 210px; flex: 1; }
 #wf-arrange { margin-left: auto; }
-#wf-viewport { overflow: auto; overscroll-behavior: contain; background: radial-gradient(#d8dadc .9px, transparent 1px) 0 0/18px 18px var(--bg-input); }
+#wf-viewport { overflow: auto; overscroll-behavior: contain; background: radial-gradient(light-dark(#d8dadc, #434851) .9px, transparent 1px) 0 0/18px 18px var(--bg-input); }
 #wf-board { position: relative; min-width: 100%; min-height: 100%; }
 #wf-empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; color: var(--text-muted); }
 #wf-empty strong { color: var(--text-primary); font-weight: 500; font-size: 17px; }
@@ -97,7 +97,7 @@
 }
 .wf-in { top: -16px; }
 .wf-out { bottom: -16px; }
-.wf-port::before { content: ''; width: 11px; height: 11px; border: 2px solid var(--agent); border-radius: 50%; background: white; }
+.wf-port::before { content: ''; width: 11px; height: 11px; border: 2px solid var(--agent); border-radius: 50%; background: var(--bg-panel); }
 .wf-port:hover::before,.wf-port[aria-pressed=true]::before { background: var(--agent); box-shadow: 0 0 0 4px var(--accent-ink-soft); }
 #workflow-dialog .wf-connectable .wf-card { border-color: var(--accent-sky); border-style: dashed; cursor: crosshair; }
 .wf-connectable .wf-in::before { background: var(--accent-sky); border-color: var(--accent-sky); }
@@ -110,7 +110,7 @@
 #wf-advanced summary { cursor: pointer; margin-bottom: 10px; }
 #wf-recipients label { display: flex; align-items: center; margin: 6px 0; overflow-wrap: anywhere; }
 #wf-assessment, #wf-estimate, #wf-temporary { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
-#wf-estimate[data-error=true] { color: var(--danger, #b34236); }
+#wf-estimate[data-error=true] { color: var(--danger, light-dark(#b34236, #f49797)); }
 .wf-info, #wf-input-note { color: var(--text-muted); font-size: 12px; }
 #workflow-dialog .wf-info:has(#wf-version) { flex-wrap: wrap; }
 #workflow-dialog #wf-forget { font-size: 12px; padding: 4px; border-color: transparent; }
@@ -123,7 +123,7 @@
   padding: 8px 10px;
   border: 1px solid var(--border-dim);
   border-radius: 10px;
-  background: #fafbfc;
+  background: light-dark(#fafbfc, #25292f);
 }
 .wf-node-advanced summary {
   cursor: pointer;
@@ -188,9 +188,9 @@
 #wf-run-name { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 #workflow-dialog #wf-stop { color: var(--accent-red); white-space: nowrap; }
 .wf-card[data-status] small { background: var(--bg-input); padding: 1px 6px; border-radius: 6px; }
-.wf-card[data-status="running"] small { background: #e2edf8; color: #355e86; }
-.wf-card[data-status="completed"] small { background: #e5f2ec; color: #2f6957; }
-.wf-card[data-status="failed"] small { background: #fae9e9; color: var(--accent-red); }
+.wf-card[data-status="running"] small { background: light-dark(#e2edf8, #392e47); color: light-dark(#355e86, #9cbfe6); }
+.wf-card[data-status="completed"] small { background: light-dark(#e5f2ec, #203c34); color: light-dark(#2f6957, #8ccdb1); }
+.wf-card[data-status="failed"] small { background: light-dark(#fae9e9, #422b30); color: var(--accent-red); }
 #workflow-dialog .wf-card[data-status="running"] { border-color: var(--accent-sky); }
 #wf-summary { padding-bottom: 12px; border-bottom: 1px solid var(--border-mid); margin-bottom: 16px; font-weight: 600; }
 #wf-detail { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; color: var(--text-secondary); }
@@ -214,10 +214,10 @@
 #wf-format-note { line-height: 1.6; margin-bottom: 6px; }
 #wf-gate { padding-top: 14px; margin-top: 16px; border-top: 1px solid var(--border-mid); }
 #wf-gate .wf-row { margin-top: 10px; }
-#workflow-dialog #wf-approve { background: var(--accent-ink); color: white; }
+#workflow-dialog #wf-approve { background: var(--accent-ink); color: var(--on-ink); }
 #workflow-dialog #wf-reject { color: var(--accent-red); }
 #workflow-dialog #wf-next-approval { width: 100%; margin-bottom: 14px; color: var(--accent-ink); }
-.wf-card[data-status="approval"] small { background: #fbefd9; color: #875a18; }
+.wf-card[data-status="approval"] small { background: light-dark(#fbefd9, #3f3526); color: light-dark(#875a18, #e2b77b); }
 #workflow-dialog .wf-card[data-status="approval"] { border-color: #bd893b; }
 #workflow-dialog #wf-presets, #workflow-dialog #wf-from-preset { color: var(--accent-ink); background: var(--bg-input); }
 #wf-gallery {
@@ -264,7 +264,7 @@
 #wf-rules footer { border-top: 1px solid var(--border-dim); }
 #wf-rules footer .wf-rule-row { justify-content: flex-end; }
 #wf-rule-error:not(:empty) { margin-bottom: 8px; color: var(--accent-red); }
-#wf-rules #wf-apply { color: white; background: var(--accent-ink); }
+#wf-rules #wf-apply { color: var(--on-ink); background: var(--accent-ink); }
 @media (max-width: 540px) {
   #wf-rules :is(input,select,button) { min-height: 40px; }
   .wf-rule-controls { flex-wrap: wrap; }

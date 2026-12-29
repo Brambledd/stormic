@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { el, state, scopeKey, toast } from './state.js';
 import { minimap } from './minimap.js';
 import { scrollController } from './scroll-controller.js';
@@ -25,7 +26,7 @@ function step(direction) {
     state.searchAgentId || state.searchType !== 'all');
   const hits = filter ? new Set(state.searchHits) : null;
   const messages = state.messages.filter(m => m.role === 'agent' && m.senderId === view.agent && (!hits || hits.has(m.seq)));
-  if (!messages.length) return toast('没有可见发言，请检查搜索过滤条件');
+  if (!messages.length) return toast(t('没有可见发言，请检查搜索过滤条件'));
   const index = messages.findIndex(m => m.seq === cursor);
   const next = messages[index < 0 ? direction > 0 ? 0 : messages.length - 1 : (index + direction + messages.length) % messages.length];
   cursor = next.seq;
@@ -64,9 +65,10 @@ export function syncDiscussion() {
     if (m.role === 'agent') agents.set(m.senderId, m.senderName);
   }
   if (!agents.has(view.agent)) view.agent = '';
-  if (JSON.stringify([...agents]) !== track.dataset.roster) {
-    track.dataset.roster = JSON.stringify([...agents]);
-    track.replaceChildren(new Option('成员轨迹', ''));
+  const roster = JSON.stringify([document.documentElement.lang, ...agents]);
+  if (roster !== track.dataset.roster) {
+    track.dataset.roster = roster;
+    track.replaceChildren(new Option(t('成员轨迹'), ''));
     for (const [id, name] of agents) track.add(new Option(name, id));
   }
   track.value = view.agent;
@@ -81,7 +83,7 @@ export function decorateDiscussionCard(card, msg, milestone) {
   card.classList.add('density-foldable');
   const toggle = document.createElement('button');
   toggle.type = 'button';
-  toggle.textContent = '查看全文';
+  toggle.textContent = t('查看全文');
   toggle.onclick = () => {
     scrollController.preserveAnchor(() => card.classList.add('density-open'));
     minimap.scheduleRefresh();

@@ -1,4 +1,9 @@
 import { renderSVG } from './qr.js';
+import { bindStaticLabels, t } from './modules/i18n.js';
+
+// The pairing page has its own origin and cannot access the room's preferences.
+if (navigator.language.startsWith('en')) document.documentElement.lang = 'en';
+bindStaticLabels();
 
 const host = document.querySelector('#host');
 const status = document.querySelector('#status');
@@ -26,14 +31,14 @@ async function update(action) {
     const pending = data.expires > Date.now();
     if (!pending || deadline !== data.expires) qr.replaceChildren();
     status.textContent = qr.firstChild
-      ? '请在 ' + new Date(deadline).toLocaleTimeString() + ' 前扫码，仅可使用一次'
-      : data.paired ? '已授权一台手机' : pending ? '另一页面已生成二维码' : '暂无已授权的手机';
-    pair.textContent = pending ? '重新生成二维码' : data.paired ? '配对另一台手机' : '生成配对二维码';
+      ? t('请在 ') + new Date(deadline).toLocaleTimeString() + t(' 前扫码，仅可使用一次')
+      : data.paired ? t('已授权一台手机') : pending ? t('另一页面已生成二维码') : t('暂无已授权的手机');
+    pair.textContent = pending ? t('重新生成二维码') : data.paired ? t('配对另一台手机') : t('生成配对二维码');
     revoke.hidden = !data.paired && !pending;
   } catch {
     if (current !== request) return;
     qr.replaceChildren();
-    status.textContent = '无法连接本机配对服务，请检查启动终端。';
+    status.textContent = t('无法连接本机配对服务，请检查启动终端。');
   } finally {
     if (current === request) current = null;
   }

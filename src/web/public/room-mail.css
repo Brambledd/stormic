@@ -26,7 +26,7 @@
 #room-mail label { display: grid; gap: 5px; margin-bottom: 12px; color: var(--text-secondary); }
 #mail-reason:not(:empty) { margin-top: 8px; font-weight: 600; line-height: 1.5; }
 #room-mail #mail-retry { margin-top: 8px; }
-#room-mail #mail-send { background: var(--accent-ink); color: white; margin-top: 16px; width: 100%; }
+#room-mail #mail-send { background: var(--accent-ink); color: var(--on-ink); margin-top: 16px; width: 100%; }
 #room-mail section { overflow: auto; overscroll-behavior: contain; }
 #mail-feedback { color: var(--accent-ink); }
 #mail-source, #mail-hint, #room-mail small { color: var(--text-muted); font-size: 12px; line-height: 1.6; }

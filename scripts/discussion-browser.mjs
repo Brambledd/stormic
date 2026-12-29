@@ -63,6 +63,7 @@ await withFixture('discussion', async ({ dir, shotsDir }) => {
       assert.equal(await loc('#discussion-track').inputValue(), 'beta');
       assert.equal(requests, 2);
       console.log('PASS 分支结论回传、按会话恢复轨迹、无自动唤醒');
+      await loc('#btn-settings').click();
       await loc('#btn-workflows').click();
       await loc('#wf-extract').click();
       await loc('#wf-outline').waitFor();
@@ -82,6 +83,7 @@ await withFixture('discussion', async ({ dir, shotsDir }) => {
       assert.equal(requests, 2);
       assert.match(await input.inputValue(), /各提炼成一条/);
       await send('@alpha ' + await input.inputValue(), 4);
+      await loc('#btn-settings').click();
       await loc('#btn-workflows').click();
       await loc('#wf-extract').click();
       await loc('#wf-suggestions').selectOption({ index: 1 });
@@ -110,5 +112,37 @@ await withFixture('discussion', async ({ dir, shotsDir }) => {
       }
       assert.equal(requests, 3);
       console.log('PASS 讨论面板高度、连续调整接力上限与 0 / 20 边界');
+
+      const contextLabel = loc('#brief-trigger-label');
+      const measure = (usedTokens, droppedMessages) => page.evaluate(async ({ usedTokens, droppedMessages }) => {
+        const { state } = await import('/modules/state.js');
+        const { renderContextTray } = await import('/modules/composer.js');
+        state.nativeSessions.alpha = { bound: true, cumulativeTokens: 23858941 };
+        // Context pressure comes from the health snapshot, independently of billed usage.
+        state.contextHealth = {
+          history: { ...state.contextHealth?.history, projectedDropped: droppedMessages },
+          agents: [{ agentId: 'alpha', bound: true, confidence: 'measured', cumulativeTokens: 23858941,
+            usedTokens, windowTokens: 100, usageRatio: usedTokens / 100 }],
+          needsAttention: usedTokens >= 78 || droppedMessages >= 8,
+          attentionReason: usedTokens >= 78 ? 'window' : droppedMessages >= 8 ? 'history' : null,
+        };
+        renderContextTray();
+      }, { usedTokens, droppedMessages });
+      await measure(33, 0);
+      assert.equal(await contextLabel.textContent(), '视野');
+      await measure(78, 0);
+      assert.equal(await contextLabel.textContent(), '视野 · 78%');
+      await measure(33, 8);
+      assert.match(await contextLabel.textContent(), /省略 8 条/);
+      await loc('#btn-brief-trigger').click();
+      await loc('#tray-compact').click();
+      await loc('.msg-card-compaction').waitFor();
+      await loc('#brief-trigger-dot').waitFor({ state: 'hidden' });
+      assert.equal(await contextLabel.textContent(), '视野');
+      assert.ok(await loc('#brief-trigger-dot').isHidden());
+      await loc('#btn-brief-trigger').click();
+      assert.ok((await loc('.tray-thread-status').allTextContents()).every(label => label === '未建线程'));
+      assert.match(await loc('#tray-window-meta').textContent(), /里程碑截至 #\d+/);
+      console.log('PASS 累计用量与窗口占用分离、省略告警、压缩后即时清理旧线程');
     });
 });

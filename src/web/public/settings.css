@@ -1,0 +1,143 @@
+:root { color-scheme: light; --on-ink: #fff; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --rail: #1c1e22;
+  --bg-chassis: #16181c;
+  --bg-panel: #202328;
+  --bg-composer: #22252b;
+  --bg-elevated: #30343a;
+  --bg-card: #24272d;
+  --bg-input: #191c20;
+  --border-dim: #343840;
+  --border-mid: #474d56;
+  --border-bright: #6e7784;
+  --text-primary: #eceef1;
+  --text-secondary: #c3c9d2;
+  --text-muted: #a1aab6;
+  --accent-ink: #dce2ea;
+  --on-ink: #191d23;
+  --accent-ink-soft: #c0cfeb20;
+  --accent-sky: #9ebfdf;
+  --accent-cyan: #94c8d3;
+  --accent-red: #ff9797;
+  --node-claude: #98c8d6;
+  --node-gemini: #c5afed;
+  --shadow: 0 4px 24px #0004;
+}
+#settings-dialog {
+  margin: auto;
+  width: min(572px, calc(100vw - 28px));
+  max-height: calc(100dvh - 36px);
+  border: 1px solid var(--border-mid);
+  border-radius: 16px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow: var(--shadow);
+}
+#settings-dialog::backdrop { background: rgb(17 21 28 / 35%); }
+#settings-dialog header {
+  padding: 13px 18px 13px 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-dim);
+}
+#settings-title { font-size: 16px; font-weight: 600; }
+.settings-layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); }
+.settings-nav { background: var(--rail); padding: 14px 10px; border-right: 1px solid var(--border-dim); }
+.settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 0 12px;
+  min-height: 42px;
+  margin: 2px 0;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  background: transparent;
+  cursor: pointer;
+  border: none;
+}
+.settings-nav button:hover { background: var(--bg-elevated); }
+.settings-nav button[aria-current] { background: var(--accent-ink-soft); color: var(--text-primary); font-weight: 600; }
+.settings-nav button[aria-haspopup]::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid var(--text-muted);
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+  margin-left: auto;
+}
+#general-panel { padding: 24px 28px 30px; }
+#general-panel fieldset { border: 0; min-width: 0; }
+#general-panel fieldset + fieldset { margin-top: 22px; }
+#general-panel legend { margin-bottom: 8px; font-weight: 600; font-size: 13px; }
+.settings-options { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg-elevated); border-radius: 10px; padding: 4px; }
+.settings-options label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  position: relative;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  border-radius: 7px;
+}
+.settings-options input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+.settings-options label:has(:checked) {
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #15182022;
+}
+.settings-options label:has(:focus-visible) { outline: 2px solid var(--accent-sky); }
+@media (max-width: 540px) {
+  .settings-layout { display: flex; flex-direction: column; }
+  .settings-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; border: none; padding: 8px; }
+  .settings-nav button { font-size: 12px; padding: 0 7px; gap: 5px; }
+  #general-panel { padding: 18px 16px 22px; }
+}
+
+:lang(en) .node-add-btn .add-noun { margin-left: .25em; }
+
+/* Keep return navigation separate from the manager's own close action. */
+.settings-back:not([hidden]),
+#workflow-dialog .wf-header .settings-back:not([hidden]) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: var(--bg-input);
+  cursor: pointer;
+}
+.settings-back .icon { transform: rotate(90deg); }
+.settings-back:not([hidden]):hover,
+#workflow-dialog .wf-header .settings-back:not([hidden]):hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+#ws-dialog .git-dialog-title-wrap { flex: 1; }
+@media (max-width: 740px) {
+  #workflow-dialog .wf-header .settings-back:not([hidden]) { padding: 0; min-height: 40px; }
+  .wf-header .settings-back span { display: none; }
+  .wf-header .settings-back:not([hidden]) ~ :is(#wf-library, #wf-run-name) { grid-column: span 4; }
+  .wf-header .settings-back:not([hidden]) ~ #wf-title .icon { display: none; }
+}
+@media (max-width: 460px) {
+  .settings-back:not([hidden]) { padding: 0; min-height: 38px; min-width: 38px; }
+  .settings-back span, .studio-head-left .settings-back:not([hidden]) + .icon { display: none; }
+  #workflow-dialog .settings-back:not([hidden]) ~ #wf-title { font-size: 12px; }
+}

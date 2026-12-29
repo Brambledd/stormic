@@ -1,57 +1,33 @@
 import type { Entry } from './memory-store.js';
+import { incidentEvidence, hasMemorySignal } from './memory-evidence.js';
+import { asksAboutBulkLoad } from './memory-intent.js';
 
-export const RULE_VERSION = 1;
+export { asksAboutBulkLoad };
+export const RULE_VERSION = 4;
 export type Concept = 'load.all' | 'memory.peak';
-
-// A loading action and its scale must belong to the same clause.
-const amount = /全量|一次性|一口气|一股脑|一把|全部|全都|统统|整体|一并|所有|整(?:个|批|份|段|套|包|库|表|本|场|盘)|完整|全[表库套站]|全数|一锅端|一次(?:把|将|全|读|加载)|每(?:个|帧|条|份).{0,8}都|[十百千万亿]+(?:个|条|封|行)|全解|都攒|全放/u;
-const loading = /读(?:进|入|取|完|到|出)|加载|载入|装入|装载|导入|预载|拉取|缓冲|readfile|readallbytes|fetchall|(?:存|放入|转成|塞进)(?:数组|列表)|(?:读|放|塞|拉|搬|装|存|丢|堆|解码|驻留|保留|缓存|展开|拷贝|放置|攒|留|捞)(?:进|入|到|在|至|满)?\s*(?:内存|堆里|RAM)|内存里?攒/iu;
-const englishLoad = /\b(?:load|read|preload|buffer|decod(?:e|ing)|materializ(?:e|ing)|cach(?:e|ing)|fetch)(?:ing|ed)?\b/iu;
-const englishAll = /\b(?:all|everything|whole|entire|at once|in one go|in a single pass)\b/iu;
-const peak = /峰值内存|内存峰值|内存(?:占用)?(?:超限|溢出|不足|耗尽|爆了|超出|超标|爆掉|暴涨|飙升|打满|撑爆)|(?:超出|超过|突破|撑爆|挤爆|打爆|占满|耗尽)内存|爆内存|\b(?:oom(?:killer)?|out[ -]of[ -]memory|peak memory|memory (?:limit|overflow|exhaustion|spike))\b/iu;
-const negated = /避免|不(?:再|用|会|能|要|准|把|准备|打算|建议|允许|需要|采用|支持|应|想|必|是|做)|并非|没有|无需|勿|禁止|取消|未(?:见|发生|出现|导致|超|触发|造成|采用)|\b(?:avoid|without|never|not|instead|don't|no)\b/iu;
-const incremental = /一次只|只(?:读|加载|载入)|分批|逐(?:个|条|行|张|帧|块)|按需|分块|流式|分页|分段|分开|一条记录|(?:读入|读取|加载|载入)(?:单|一个|一张|一条|一行)|\b(?:streaming|batches|chunks|incrementally|one at a time|on demand)\b/iu;
-const wording = /文档.{0,8}提到|反义词|翻译|英文怎么|措辞|文案|按钮|改名|重命名|文件名|菜单|四个字|这(?:个词|几个字|条提示)|加粗|标点|错字|全文搜索|验证码|\b(?:rename|translate|wording|button)\b/iu;
-const rejected = /已(?:经)?(?:被)?(?:取消|否决|弃用|放弃)|旧(?:设计|方案)|是不行的|[?？]不[,，]|只保留一|按需(?:加载|取)|改用游标/u;
-const excludedAction = /禁用|未(?:采用|启用|使用|执行)|从未|未曾|不允许|错误选项|授权码|一次性(?:口令|密码|凭证)|载荷|额定负荷|次数统计|加载次数|读入次数|指标.{0,8}(?:名|单位|标错)|\b(?:proofread|truck|pallets?|cargo)\b/iu;
-const invalidated = /无关|撤回|证伪|并非|误判|不成立|从未|未曾|已澄清|另(?:一|外|有)|尚未|草稿|待验证|未开测|未复现|\b(?:unrelated|hypothetical|retracted|unverified)\b/iu;
-const hypothetical = /[?？]|是否|会不会|可能|假设|如果|若|一旦|预计|计划|推测|猜测|假如|建议|风险评估|\b(?:if|might|could|would|may|plan)\b/iu;
-
-function bulkLoad(clause: string) {
-  if (incremental.test(clause) || negated.test(clause) || excludedAction.test(clause)) return false;
-  const quantity = clause.search(amount), action = clause.search(loading);
-  // “读取一次性凭证” describes what is read, not how much.
-  if (action >= 0 && quantity > action && clause.startsWith('一次性', quantity)) return false;
-  return (quantity >= 0 && action >= 0 && Math.abs(quantity - action) <= 24) ||
-    (englishLoad.test(clause) && englishAll.test(clause));
-}
-
-export function asksAboutBulkLoad(query: string) {
-  const text = query.slice(0, 2000).normalize('NFKC')
-    .replace(/会不会|能不能|可不可以|要不要|是不是|有没有/gu, '')
-    .replace(/(?:不再|不走|不用|别|不想做|不)(?:分批|流式|分页|分块|游标|懒加载)/gu, '');
-  if (wording.test(text) || rejected.test(text)) return false;
-  // A later batched write doesn't change how the input is read.
-  return text.split(/[,;。!?\n]|(?:然后|再|之后)(?=分批|逐个|流式)/u).some(bulkLoad);
-}
 
 export function concepts(text: string): Concept[] {
   const result: Concept[] = [];
   if (asksAboutBulkLoad(text)) result.push('load.all');
-  if (peak.test(text.normalize('NFKC'))) result.push('memory.peak');
+  if (hasMemorySignal(text.normalize('NFKC'))) result.push('memory.peak');
   return result;
 }
 
-function hasIncident(item: Entry) {
-  if (invalidated.test(item.content + '\n' + item.reason)) return false;
-  // A later remedy can coexist with the failure. A question cannot establish a fact.
-  return item.content.split(/[。；;\n]|(?<=[.!?！？])\s*/u).some(sentence => {
-    const evidence = sentence + '\n' + item.reason;
-    if (!sentence.trim() || negated.test(evidence) || hypothetical.test(evidence)) return false;
-    const facts = concepts(evidence);
-    return facts.includes('load.all') && facts.includes('memory.peak');
-  });
-}
+// Domain taskConcepts augment literal overlap; neither candidate ID nor insertion order is evidence.
+const taskConcepts = [
+  ['image', /影像|航拍|无人机|航空照片|遥感|正射|卫星图/],
+  ['video', /视频|电影|影片|镜头|画面|帧序列/],
+  ['cloud', /点云|三维点|空间点集/],
+  ['road', /道路|公路|路网/],
+  ['order', /订单|交易单|交易记录/],
+  ['join', /拼接|拼成|合成.{0,3}图|拼图|拼合/],
+  ['dedup', /去重|除重|剔重|重复|相同帧/],
+  ['align', /配准|对齐|坐标匹配/],
+  ['clean', /降噪|去噪|消除噪声/],
+  ['deskew', /纠偏|校正|摆正/],
+  ['reconcile', /核销|对账|冲销/],
+] as const;
+const activities = new Set(['@join', '@dedup', '@align', '@clean', '@deskew', '@reconcile']);
 
 // Overlap in task-specific terms matters more than boilerplate common to every incident.
 function features(text: string) {
@@ -62,13 +38,14 @@ function features(text: string) {
     if (/^[a-z0-9_]/u.test(token)) words.add(token);
     else for (let i = 1; i < token.length; i++) words.add(token.slice(i-1,i+1));
   }
+  for (const [name, pattern] of taskConcepts) if (pattern.test(topic)) words.add('@' + name);
   return words;
 }
 
 // Only active revisions in the load.all and memory.peak intersection qualify.
 export class RiskIndex {
   readonly ruleVersion = RULE_VERSION;
-  private readonly incidents = new Map<string, { revision: number; features: Set<string> }>();
+  private readonly incidents = new Map<string, { revision: number; features: Set<string>; signature: string; quantities: string }>();
   private pending?: Iterator<Entry>;
 
   constructor(entries: Iterator<Entry>) { this.pending = entries; }
@@ -86,14 +63,18 @@ export class RiskIndex {
   update(item: Entry) {
     this.incidents.delete(item.id);
     if (item.status !== 'active' || (item.type !== 'lesson' && item.type !== 'dead_end')) return;
-    if (hasIncident(item)) {
+    if (incidentEvidence(item.content, item.reason) === 'supported') {
+      const terms = features([item.content, item.reason, ...item.topics].join(' '));
       this.incidents.set(item.id, {
-        revision: item.revision, features: features([item.content, item.reason, ...item.topics].join(' ')),
+        revision: item.revision, features: terms,
+        quantities: (item.content.match(/\d+(?:\.\d+)?\s*(?:[kmgt]i?b|条|个|行|份|张|字节)/giu) ?? []).join('|'),
+        signature: [...terms].filter(t => !/^\d+$/.test(t)).sort().join('|'),
       });
     }
   }
 
-  lookup(query: string, visible: (id: string, revision: number) => boolean, deadline: number) {
+  lookup(query: string, visible: (id: string, revision: number) => boolean, deadline: number,
+      strict?: { remaining: number; size(id: string): number; skip(reason: 'budget' | 'ambiguous'): void }) {
     const result: { id: string; revision: number }[] = [];
     if (performance.now() >= deadline) return [];
     const terms = features(query.slice(0, 2000));
@@ -101,14 +82,57 @@ export class RiskIndex {
     for (const [id, entry] of this.incidents) {
       if (performance.now() >= deadline) return [];
       let score = 0;
-      for (const term of terms) if (entry.features.has(term)) score++;
-      ranked.push({ id, revision: entry.revision, score });
+      const base = terms.size + 1;
+      for (const term of terms) {
+        if (!entry.features.has(term)) continue;
+        // Each tier outweighs every possible match in the tier below.
+        if (strict) score += activities.has(term) ? base * base : term.startsWith('@') ? base : 1;
+        else score += term.startsWith('@') ? 4 : 1;
+      }
+      ranked.push({ id, revision: entry.revision, score, signature: strict ? entry.signature + '|' + entry.quantities : entry.signature });
     }
-    ranked.sort((a,b) => b.score - a.score || a.id.localeCompare(b.id));
-    for (const { id, revision } of ranked) {
+    ranked.sort((a,b) => b.score - a.score || a.signature.localeCompare(b.signature) || a.id.localeCompare(b.id));
+    // The simulation must also abstain when only the last slot is ambiguous.
+    // Preserve the original raw top-two metric below for historical comparisons.
+    if (strict) {
+      let checked = 0, remaining = strict.remaining;
+      for (let i = 0; i < ranked.length && result.length < 2 && checked < 8;) {
+        const score = ranked[i]!.score;
+        const group = new Map<string, { id: string; revision: number }>();
+        let cost = 0;
+        // Every tied item sees the same budget. Decide on the whole group so
+        // label ordering cannot decide the last available slot.
+        while (i < ranked.length && ranked[i]!.score === score) {
+          if (performance.now() >= deadline) return [];
+          const item = ranked[i++]!;
+          if (group.has(item.signature) || !visible(item.id, item.revision)) continue;
+          if (++checked > 8) { strict.skip('ambiguous'); return result; }
+          const size = strict.size(item.id);
+          if (size > remaining) { strict.skip('budget'); continue; }
+          cost += size;
+          group.set(item.signature, { id:item.id, revision:item.revision });
+          if (result.length + group.size > 2 || cost > remaining) {
+            strict.skip('ambiguous');
+            return result;
+          }
+        }
+        result.push(...group.values());
+        remaining -= cost;
+      }
+      return performance.now() < deadline ? result : [];
+    }
+    // No defensible top two when three distinct visible tasks tie for first.
+    const tied = new Set<string>();
+    let best: number | undefined;
+    for (const { id, revision, score, signature } of ranked) {
       if (performance.now() >= deadline) return [];
-      if (visible(id, revision)) result.push({ id, revision });
-      if (result.length === 2) break;
+      if (result.length === 2 && score !== best) break;
+      if (result.length === 2 && tied.has(signature)) continue;
+      if (!visible(id, revision)) continue;
+      best ??= score;
+      if (score === best) tied.add(signature);
+      if (tied.size > 2) return [];
+      if (result.length < 2) result.push({ id, revision });
     }
     return performance.now() < deadline ? result : [];
   }

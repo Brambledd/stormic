@@ -5,7 +5,13 @@ import { basename, dirname, join, resolve } from 'node:path';
 import type { AgentConfig, BrainstormConfig, WorkspaceConcurrencyMode } from './types.js';
 
 export const DEFAULT_CONTEXT_POLICY = Object.freeze({
-  dynamicBudget: true, autoHandoff: true, autoRecall: true, reserveTokens: 8192,
+  dynamicBudget: true,
+  autoHandoff: true,
+  autoRecall: true,
+  autoCompact: true,
+  autoCompactIdleMs: 60_000,
+  autoCompactMaxCalls: 6,
+  reserveTokens: 8192,
 });
 
 export const DEFAULT_CONFIG: BrainstormConfig = {

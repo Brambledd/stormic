@@ -6,9 +6,14 @@ function viewRun(page, topic) {
   return page.locator('#timeline .msg-card').filter({ hasText: topic }).locator('.wf-view-run').first().click();
 }
 
+async function openSettingsWorkflow(page) {
+  await page.locator('#btn-settings').click();
+  await page.locator('#btn-workflows').click();
+}
+
 export async function verifyWorkflow(page, shotsDir) {
   const workflow = page.locator('#workflow-dialog');
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await workflow.waitFor();
   await page.locator('#wf-new').click();
   await page.locator('#wf-name').fill('独立审查');
@@ -29,7 +34,7 @@ export async function verifyWorkflow(page, shotsDir) {
   await page.locator('#wf-status').getByText(/已暂存/).waitFor();
   await page.reload();
   await page.locator('.session-item.active').waitFor();
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-library').waitFor();
   assert.equal(await page.locator('#wf-topic').inputValue(), '中途草稿');
   assert.equal(await page.locator('.wf-card').count(), 2);
@@ -74,14 +79,14 @@ export async function verifyWorkflow(page, shotsDir) {
   assert.ok(c.x >= b.x + b.width || c.x + c.width <= b.x);
   await page.screenshot({ path: join(shotsDir, 'independent-node.png') });
   await page.locator('#wf-close').click();
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('.wf-card').last().click();
   await checkIndependent();
   await page.locator('#wf-delete').click();
   await page.locator('#wf-save').click();
   await page.locator('#wf-status').getByText(/已保存/).waitFor();
   await page.locator('#wf-close').click();
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await workflow.waitFor();
   assert.equal(await page.locator('.wf-node').count(), 2);
   await page.locator('.wf-card').last().click();
@@ -97,7 +102,7 @@ export async function verifyWorkflow(page, shotsDir) {
 }
 
 export async function verifyParallelWorkflow(page, shotsDir, release) {
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-new').click();
   await page.locator('#wf-name').fill('并行评审');
   await page.locator('#wf-agent').selectOption('alpha');
@@ -121,7 +126,7 @@ export async function verifyParallelWorkflow(page, shotsDir, release) {
   assert.equal(await page.locator('.wf-card[data-status=waiting]').count(), 1);
   await page.reload();
   await page.locator('#live-bay').waitFor();
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-summary').getByText(/执行中 2/).waitFor();
   await page.screenshot({ path: join(shotsDir, 'parallel-live.png') });
   await release('workflow');
@@ -144,7 +149,7 @@ export async function verifyReviewWorkflow(page, shotsDir) {
     await page.locator('#wf-run').click();
     await page.locator('#workflow-dialog').waitFor({ state: 'hidden' });
   };
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-new').click();
   await page.locator('#wf-name').fill('评审与签核');
   await add('alpha', '起草说明');
@@ -163,7 +168,7 @@ export async function verifyReviewWorkflow(page, shotsDir) {
   assert.equal(await page.locator('.wf-card[data-status="waiting"]').count(), 1);
   await page.reload();
   await page.locator('#state-label').getByText('等待人工审批').waitFor();
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-gate').waitFor();
   await page.screenshot({ path: join(shotsDir, 'approval.png') });
   const viewport = page.viewportSize();
@@ -178,7 +183,7 @@ export async function verifyReviewWorkflow(page, shotsDir) {
   assert.match(await page.locator('#wf-detail').innerText(), /已交付通过稿/);
   await page.locator('#wf-close').click();
 
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-new').click();
   await page.locator('#wf-name').fill('条件分流');
   await add('alpha', '决策');
@@ -239,7 +244,7 @@ export async function verifyReviewWorkflow(page, shotsDir) {
 }
 
 export async function verifyWorkflowPresets(page, shotsDir) {
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-new').click();
   const count = await page.locator('#wf-library option').count();
   await page.locator('#wf-topic').fill('验收智能路由');
@@ -274,7 +279,7 @@ export async function verifyWorkflowPresets(page, shotsDir) {
   await page.locator('#wf-member').selectOption('alpha');
   assert.equal(await page.locator('#wf-save').isDisabled(), true);
   await page.locator('#wf-close').click();
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-library').waitFor();
   assert.equal(await page.locator('#wf-member').inputValue(), 'alpha');
   assert.equal(await page.locator('.wf-card').filter({ hasText: '待选成员' }).count(), 2);
@@ -294,7 +299,7 @@ export async function verifyWorkflowPresets(page, shotsDir) {
   assert.match(await page.locator('#wf-detail').innerText(), /分派去向 · 2 · 乙方/);
   await page.screenshot({ path: join(shotsDir, 'route-run.png') });
   await page.locator('#wf-close').click();
-  await page.locator('#btn-workflows').click();
+  await openSettingsWorkflow(page);
   await page.locator('#wf-library').waitFor();
   assert.equal(await page.locator('#wf-library option').count(), count + 1);
   assert.equal(await page.locator('#wf-name').inputValue(), '我的专家路由');

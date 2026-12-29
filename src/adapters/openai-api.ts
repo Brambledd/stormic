@@ -56,7 +56,10 @@ export function parseOpenAiSseChunk(raw: unknown): {
     const details = u.completion_tokens_details as Record<string, unknown> | undefined;
     const thinking = typeof details?.reasoning_tokens === 'number' ? details.reasoning_tokens : 0;
     if (total > 0 || input > 0 || output > 0) {
+      const cached = (u.prompt_tokens_details as Record<string, unknown> | undefined)?.cached_tokens;
       usage = {
+        cacheAccounting: 'included',
+        ...(typeof cached === 'number' ? { cachedInputTokens: cached } : {}),
         inputTokens: input,
         outputTokens: output,
         ...(thinking > 0 ? { thinkingTokens: thinking } : {}),

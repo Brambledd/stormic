@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { GitDriver } from '../core/git/driver.js';
 import { resolveGitCommonDir } from '../core/hooks.js';
-import type { FallbackTargetPolicy, PermissionMode, WorkspaceConcurrencyMode } from '../core/types.js';
+import type { BrainstormConfig, FallbackTargetPolicy, PermissionMode, WorkspaceConcurrencyMode } from '../core/types.js';
 
 export interface WorkspaceFsIdentity {
   readonly dev: string;
@@ -30,6 +30,7 @@ export interface WorkspacePreferences {
   fallbackTarget: FallbackTargetPolicy;
   maxAutoHops: number;
   autoStartGoals?: boolean;
+  contextPolicy?: BrainstormConfig['contextPolicy'];
   maxTurnsPerWave?: number;
   maxWaveTokens?: number;
   maxWaveDurationMs?: number;
@@ -391,6 +392,7 @@ export class WorkspaceRegistry {
             prefs.fallbackTarget === 'all' || prefs.fallbackTarget === 'first' ? prefs.fallbackTarget : 'last-responder',
           maxAutoHops: typeof prefs.maxAutoHops === 'number' && Number.isInteger(prefs.maxAutoHops) ? prefs.maxAutoHops : 6,
           autoStartGoals: prefs.autoStartGoals === true,
+          ...(prefs.contextPolicy && typeof prefs.contextPolicy === 'object' ? { contextPolicy: prefs.contextPolicy } : {}),
           ...(typeof prefs.maxTurnsPerWave === 'number' ? { maxTurnsPerWave: prefs.maxTurnsPerWave } : {}),
           ...(typeof prefs.maxWaveTokens === 'number' ? { maxWaveTokens: prefs.maxWaveTokens } : {}),
           ...(typeof prefs.maxWaveDurationMs === 'number' ? { maxWaveDurationMs: prefs.maxWaveDurationMs } : {}),

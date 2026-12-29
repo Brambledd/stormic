@@ -1,3 +1,4 @@
+import { fileCount, isEnglish, t } from './i18n.js';
 import { renderMarkdown } from '../markdown.js';
 import { apiFetch, clipUtf16Safe, copyToClipboard, el, state, toast } from './state.js';
 import { csvOrder, decodePreviewText, parseCsv } from './csv.js';
@@ -9,6 +10,25 @@ let previewRequest;
 let objectUrl;
 let selected;
 let fileOrigin;
+let refreshReader = () => {};
+let refreshTable = () => {};
+let statusParts = [];
+
+function fileStatus(part, append = false) {
+  if (!append) statusParts = [];
+  statusParts.push(part);
+  byId('file-status').textContent = statusParts.map(display => display()).join('');
+}
+
+export function refreshFileLabels() {
+  for (const [path, item] of entries) {
+    if (!path.includes('/')) item.querySelector('span').textContent = t('工作区根目录');
+  }
+  byId('files-summary').textContent = isEnglish() ? fileCount(entries.size) : entries.size + ' 个';
+  refreshReader();
+  refreshTable();
+  byId('file-status').textContent = statusParts.map(display => display()).join('');
+}
 
 export function takeFileOrigin() {
   const origin = fileOrigin;
@@ -40,10 +60,10 @@ export function registerFileReferences(card, messageId) {
     const dir = document.createElement('span');
     const slash = path.lastIndexOf('/');
     name.textContent = path.slice(slash + 1) || path;
-    dir.textContent = path.slice(0, slash + 1) || '工作区根目录';
+    dir.textContent = path.slice(0, slash + 1) || t('工作区根目录');
     item.append(name, dir);
     entries.set(path, item);
-    byId('files-summary').textContent = entries.size + ' 个';
+    byId('files-summary').textContent = isEnglish() ? fileCount(entries.size) : entries.size + ' 个';
     const tabCount = byId('tab-files-count');
     if (tabCount) {
       tabCount.textContent = String(entries.size);
@@ -56,6 +76,8 @@ export function registerFileReferences(card, messageId) {
 
 function clearReader() {
   fileOrigin = null;
+  statusParts = [];
+  refreshReader = refreshTable = () => {};
   pending?.abort();
   byId('file-render').hidden = true;
   byId('file-render').onclick = null;
@@ -82,7 +104,7 @@ export function resetFilePreview() {
   clearHtmlPreview();
   clearReader();
   entries.clear();
-  byId('files-summary').textContent = '0 个';
+  byId('files-summary').textContent = t('0 个');
   const tabCount = byId('tab-files-count');
   if (tabCount) {
     tabCount.textContent = '';
@@ -95,7 +117,6 @@ export function resetFilePreview() {
 
 function showText(text, line, end) {
   const pre = document.createElement('pre');
-  const status = byId('file-status');
   byId('file-content').append(pre);
   if (!line) {
     pre.textContent = text;
@@ -103,12 +124,13 @@ function showText(text, line, end) {
   }
   const lines = text.split(/\r\n?|\n/);
   if (line > lines.length) {
-    status.textContent += ' · 指定行超出预览范围';
+    fileStatus(() => t(' · 指定行超出预览范围'), true);
     pre.textContent = text;
     return;
   }
   end = Math.min(Math.max(line, end), lines.length);
-  status.textContent += line === end ? ` · 第 ${line} 行` : ` · 第 ${line}–${end} 行`;
+  const range = line === end ? line : line + '–' + end;
+  fileStatus(() => isEnglish() ? ' · Line ' + range : ' · 第 ' + range + ' 行', true);
   const mark = document.createElement('mark');
   mark.textContent = lines.slice(line - 1, end).join('\n') || ' ';
   pre.append(lines.slice(0, line - 1).join('\n') + (line > 1 ? '\n' : ''), mark,
@@ -125,12 +147,15 @@ function showText(text, line, end) {
 
 function showFileViews(text, { line, end, signal }, formatted, { csv = false, paginated = false, note = '' } = {}) {
   const content = byId('file-content');
-  const status = byId('file-status');
-  const details = status.textContent;
+  const details = statusParts.slice();
   const previewButton = byId('file-formatted');
   const sourceButton = byId('file-source');
-  previewButton.textContent = csv ? '表格' : '预览';
-  sourceButton.textContent = csv ? '原文' : '源码';
+  refreshReader = () => {
+    previewButton.textContent = csv ? t('表格') : t('预览');
+    sourceButton.textContent = csv ? t('原文') : t('源码');
+    for (const button of formatted.querySelectorAll('[data-copy-code]')) button.textContent = t('复制代码');
+  };
+  refreshReader();
   let view;
   const positions = {};
   function switchView(mode) {
@@ -142,11 +167,12 @@ function showFileViews(text, { line, end, signal }, formatted, { csv = false, pa
     sourceButton.setAttribute('aria-pressed', !preview);
     byId('csv-pages').hidden = !preview || !paginated;
     byId('csv-range').hidden = !preview || !csv;
-    status.textContent = details;
+    statusParts = details.slice();
+    byId('file-status').textContent = details.map(display => display()).join('');
     content.scrollTo(0, 0);
     content.replaceChildren();
     if (preview) {
-      status.textContent += note;
+      if (note) fileStatus(note, true);
       content.append(formatted);
     } else {
       showText(text, line, end);
@@ -167,8 +193,8 @@ function showMarkdown(text, options) {
     // A document cannot grant access to other workspace files or interactive previews.
     article.innerHTML = renderMarkdown(text, { filePreview: true });
   } catch (error) {
-    byId('file-status').textContent += error instanceof RangeError
-      ? ' · 文档排版过于复杂，已显示源码' : ' · Markdown 无法渲染，已显示源码';
+    fileStatus(() => error instanceof RangeError
+      ? t(' · 文档排版过于复杂，已显示源码') : t(' · Markdown 无法渲染，已显示源码'), true);
     showText(text, options.line, options.end);
     return;
   }
@@ -176,7 +202,7 @@ function showMarkdown(text, options) {
     const button = event.target.closest('[data-copy-code]');
     if (!button) return;
     const code = button.closest('.code-block').querySelector('pre');
-    void copyToClipboard(code.textContent, '代码已复制');
+    void copyToClipboard(code.textContent, t('代码已复制'));
   });
   showFileViews(text, options, article);
 }
@@ -190,7 +216,7 @@ function fillCsvCell(cell, value) {
   const details = document.createElement('details');
   const summary = document.createElement('summary');
   summary.textContent = clipUtf16Safe(value.trim(), 80).replace(/\s+/g, ' ') + '…';
-  summary.title = '展开或收起单元格全文';
+  summary.title = t('展开或收起单元格全文');
   const full = document.createElement('div');
   full.tabIndex = 0;
   full.textContent = value;
@@ -200,10 +226,9 @@ function fillCsvCell(cell, value) {
 
 function showCsv(text, options) {
   const { tsv, truncated, line, end, signal } = options;
-  const status = byId('file-status');
   const { header, rows, width, limits, error } = parseCsv(text, { tsv, truncated });
   if (error) {
-    status.textContent += ' · ' + error;
+    fileStatus(() => ' · ' + t(error), true);
     showText(text, line, end);
     return;
   }
@@ -228,7 +253,16 @@ function showCsv(text, options) {
     offset = start;
     const stop = Math.min(start + pageSize, rows.length);
     const count = rows.length > pageSize ? `${start + 1}–${stop} / ${rows.length}` : rows.length;
-    range.textContent = `${count} 行 · ${width} 列`;
+    refreshTable = () => {
+      range.textContent = `${count} ${t('行 ·')} ${width} ${t('列')}`;
+      corner.title = t('原始数据序号');
+      headings.querySelectorAll('button').forEach((button, col) => {
+        const label = button.firstElementChild;
+        label.textContent = header[col]?.trim() || (isEnglish() ? 'Column ' : '列 ') + (col + 1);
+        button.title = label.textContent + t(' · 点击依次升序、降序、恢复原序');
+      });
+      for (const summary of table.querySelectorAll('summary')) summary.title = t('展开或收起单元格全文');
+    };
     prev.disabled = !start;
     next.disabled = stop === rows.length;
     body.replaceChildren();
@@ -243,12 +277,13 @@ function showCsv(text, options) {
         fillCsvCell(tr.insertCell(), rows[index][col] ?? '');
       }
     }
+    refreshTable();
     content.scrollTop = 0;
   }
 
   const corner = document.createElement('th');
   corner.textContent = '#';
-  corner.title = '原始数据序号';
+  corner.title = t('原始数据序号');
   headings.append(corner);
   for (let col = 0; col < width; col++) {
     const th = document.createElement('th');
@@ -256,8 +291,6 @@ function showCsv(text, options) {
     const button = document.createElement('button');
     button.type = 'button';
     const label = document.createElement('span');
-    label.textContent = header[col]?.trim() || `列 ${col + 1}`;
-    button.title = label.textContent + ' · 点击依次升序、降序、恢复原序';
     button.append(label);
     button.addEventListener('click', () => {
       headings.querySelector('[aria-sort]')?.removeAttribute('aria-sort');
@@ -274,8 +307,8 @@ function showCsv(text, options) {
   prev.addEventListener('click', () => showPage(offset - pageSize), { signal });
   next.addEventListener('click', () => showPage(offset + pageSize), { signal });
   showPage(0);
-  let note = truncated ? ' 内的完整记录' : '';
-  if (limits.length) note += ' · 表格仅显示' + limits.join('、');
+  const note = () => (truncated ? t(' 内的完整记录') : '') +
+    (limits.length ? t(' · 表格仅显示') + limits.map(limit => limit.replace(/^前 (\d+) (行|列)$/, (_, n, unit) => t('前 ') + n + t(' ' + unit))).join(isEnglish() ? ', ' : '、') : '');
   showFileViews(text, options, table, { csv: true, paginated: rows.length > pageSize, note });
 }
 
@@ -287,7 +320,7 @@ function readFile({ messageId, fileRef }, signal) {
 
 function previewError(error) {
   return error.status === 405
-    ? '当前服务尚未支持文件预览，请在任务结束后重启 Web 服务。' : error.message;
+    ? t('当前服务尚未支持文件预览，请在任务结束后重启 Web 服务。') : error.message;
 }
 
 function clearHtmlPreview() {
@@ -304,7 +337,7 @@ async function openHtmlPreview(ref, blob) {
   const body = byId('html-preview-body');
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
-  status.textContent = '正在读取…';
+  status.textContent = t('正在读取…');
   body.append(status);
   byId('html-preview-path').textContent = path;
   byId('html-preview').showModal();
@@ -313,7 +346,7 @@ async function openHtmlPreview(ref, blob) {
     const html = await file.text();
     if (signal.aborted) return;
     if (!html.trim() || html.includes('\0')) {
-      status.textContent = '无法预览空文件或二进制文件。';
+      status.textContent = t('无法预览空文件或二进制文件。');
       return;
     }
     // An opaque origin keeps inline prototype scripts separate from the room.
@@ -356,12 +389,12 @@ function bindRevealButton(snapshotRef) {
         method: 'POST',
         body: JSON.stringify({ messageId: snapshotRef.messageId, reference: snapshotRef.fileRef }),
       });
-      toast('已在系统文件管理器中打开');
+      toast(t('已在系统文件管理器中打开'));
     } catch (err) {
       toast(
         err.status === 405
-          ? '当前服务尚未支持在目录中打开，请重启 Web 服务后重试。'
-          : (err.message || '无法在目录中打开'),
+          ? t('当前服务尚未支持在目录中打开，请重启 Web 服务后重试。')
+          : (err.message || t('无法在目录中打开')),
         'error',
       );
     } finally {
@@ -386,8 +419,7 @@ async function preview(ref) {
   byId('reply-files').hidden = true;
   byId('file-reader').hidden = false;
   byId('file-path').textContent = path;
-  const status = byId('file-status');
-  status.textContent = '正在读取…';
+  fileStatus(() => t('正在读取…'));
   const content = byId('file-content');
   content.scrollTop = 0;
   content.scrollLeft = 0;
@@ -400,15 +432,15 @@ async function preview(ref) {
     download.href = objectUrl;
     download.download = path.split('/').pop();
     download.hidden = false;
-    status.textContent = blob.size
-      ? `${blob.size.toLocaleString()} 字节 · ${state.worktree ? `工作树 ${state.worktree.branch}` : '当前工作区'}`
-      : '空文件';
+    fileStatus(() => blob.size
+      ? `${blob.size.toLocaleString()} ${t('字节 ·')} ${state.worktree ? `${t('工作树')} ${state.worktree.branch}` : t('当前工作区')}`
+      : t('空文件'));
     if (!blob.size) return;
     if (/\.(png|jpe?g|webp|gif|bmp|ico|avif)$/i.test(path)) {
       const img = document.createElement('img');
       img.alt = path;
       img.onerror = () => {
-        if (!signal.aborted) status.textContent = '图片无法解码，可以下载查看。';
+        if (!signal.aborted) fileStatus(() => t('图片无法解码，可以下载查看。'));
       };
       img.src = objectUrl;
       content.append(img);
@@ -421,12 +453,12 @@ async function preview(ref) {
     const truncated = blob.size > limit;
     const decoded = decodePreviewText(bytes, { csv, truncated });
     if (!decoded) {
-      status.textContent += ' · 此格式请下载查看';
+      fileStatus(() => t(' · 此格式请下载查看'), true);
       return;
     }
     const { text, encoding } = decoded;
-    if (csv) status.textContent += ' · ' + encoding;
-    if (truncated) status.textContent += ' · 仅显示前 512 KiB';
+    if (csv) fileStatus(() => ' · ' + encoding, true);
+    if (truncated) fileStatus(() => t(' · 仅显示前 512 KiB'), true);
     const options = { line: Number(line), end: Number(end), signal };
     if (/\.(?:mdx?|markdown)$/i.test(path)) {
       showMarkdown(text, options);
@@ -444,14 +476,14 @@ async function preview(ref) {
     showText(text, Number(line), Number(end));
   } catch (error) {
     if (signal.aborted) return;
-    status.textContent = previewError(error);
+    fileStatus(() => previewError(error));
     if (error.status === 413) {
       // File exists locally but exceeds 8 MiB preview limit: still let user open its folder directly.
       bindRevealButton(snapshotRef);
     }
     if (error.status === 404) {
       const matches = [...entries].filter(([other]) => other.endsWith('/' + path));
-      if (matches.length) status.textContent += ' 本次讨论还提到以下同名文件。';
+      if (matches.length) fileStatus(() => t(' 本次讨论还提到以下同名文件。'), true);
       for (const [, item] of matches) content.append(item.cloneNode(true));
     }
   }

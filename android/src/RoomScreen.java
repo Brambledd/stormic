@@ -6,6 +6,9 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.SystemClock;
+import android.util.Log;
+import java.net.ConnectException;
 import android.webkit.CookieManager;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
@@ -25,6 +28,10 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -41,18 +48,33 @@ final class RoomScreen extends FrameLayout {
 
     private final Activity activity;
     private final RoomClient client;
+    private final long expiresAt;
     private final Consumer<String> leave;
-    private final ExecutorService pollWorker = Executors.newSingleThreadExecutor();
+    // Leave a lane for a fresh read after resume, without queuing obsolete polls.
+    private final ExecutorService pollWorker = new ThreadPoolExecutor(0, 2, 60, TimeUnit.SECONDS,
+        new SynchronousQueue<Runnable>());
     private final ExecutorService actionWorker = Executors.newFixedThreadPool(2);
     private final WebView webView;
     private WebMessagePort nativePort;
     private volatile boolean closed;
     private volatile boolean paused;
+    private long lastPollAt;
+    private final Runnable bridgeWatch = new Runnable() {
+        @Override public void run() {
+            if (closed || paused) return;
+            if (SystemClock.elapsedRealtime() - lastPollAt >= 45000) {
+                Log.w("BsPhone", "No foreground polls, refreshing WebMessagePort");
+                setupBridgeChannel();
+            }
+            postDelayed(this, 15000);
+        }
+    };
 
-    RoomScreen(Activity activity, RoomClient client, Consumer<String> leave) {
+    RoomScreen(Activity activity, RoomClient client, Consumer<String> leave, long expiresAt) {
         super(activity);
         this.activity = activity;
         this.client = client;
+        this.expiresAt = expiresAt;
         this.leave = leave;
         setBackgroundColor(Color.WHITE);
 
@@ -136,15 +158,18 @@ final class RoomScreen extends FrameLayout {
     }
 
     private void setupBridgeChannel() {
+        lastPollAt = SystemClock.elapsedRealtime();
         if (nativePort != null) {
             try { nativePort.close(); } catch (Throwable ignored) {}
             nativePort = null;
         }
         WebMessagePort[] channel = webView.createWebMessageChannel();
-        nativePort = channel[0];
+        // WebView may supply a different Java wrapper to the callback.
+        final WebMessagePort boundPort = channel[0];
+        nativePort = boundPort;
         nativePort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override public void onMessage(WebMessagePort port, WebMessage message) {
-                if (closed || message == null) return;
+                if (closed || boundPort != nativePort || message == null) return;
                 handleBridgeMessage(message.getData());
             }
         });
@@ -159,7 +184,10 @@ final class RoomScreen extends FrameLayout {
             if (closed || nativePort == null) return;
             try {
                 nativePort.postMessage(new WebMessage(msg.toString()));
-            } catch (Throwable ignored) {}
+            } catch (RuntimeException failed) {
+                Log.w("BsPhone", "WebMessagePort delivery failed");
+                lastPollAt = 0;
+            }
         });
     }
 
@@ -240,7 +268,8 @@ final class RoomScreen extends FrameLayout {
         }
 
         ExecutorService lane = "getRoom".equals(action) ? pollWorker : actionWorker;
-        lane.execute(() -> {
+        if (lane == pollWorker) lastPollAt = SystemClock.elapsedRealtime();
+        Runnable task = () -> {
             if (closed) return;
             try {
                 JSONObject data = dispatchRpc(action, payload);
@@ -254,12 +283,23 @@ final class RoomScreen extends FrameLayout {
                 replyErr(id, e.status == 403 ? "forbidden" : "rejected", e.getMessage());
             } catch (javax.net.ssl.SSLException e) {
                 replyErr(id, "tls", "证书验证失败，请核对时间或重新扫码。");
+            } catch (RoomClient.TailnetLoginRequired e) {
+                replyErr(id, "login", "跨网通道未就绪，请检查内嵌 Tailscale 登录状态。");
+            } catch (ConnectException e) {
+                boolean expired = expiresAt > 0 && System.currentTimeMillis() >= expiresAt;
+                replyErr(id, "refused", expired ? "本次授权已到期，请返回连接页重新扫码。" :
+                    "电脑拒绝连接，请确认手机授权仍有效。若服务已重启或授权已结束，请重新扫码。");
             } catch (IOException e) {
-                replyErr(id, "network", "与电脑的连接已中断，正在重试。");
+                replyErr(id, "network", lane == pollWorker ? "与电脑的连接已中断，正在重试。" : "连接中断，请核对操作结果。");
             } catch (JSONException e) {
                 replyErr(id, "invalid", "请求格式无效");
+            } catch (RuntimeException e) {
+                Log.w("BsPhone", "RPC error: " + e.getClass().getSimpleName());
+                replyErr(id, "error", "手机通信异常，请核对操作结果。");
             }
-        });
+        };
+        try { lane.execute(task); }
+        catch (RejectedExecutionException busy) { replyErr(id, "busy", "正在等待上一轮网络请求结束…"); }
     }
 
     private JSONObject dispatchRpc(String action, JSONObject payload) throws IOException, JSONException {
@@ -288,10 +328,16 @@ final class RoomScreen extends FrameLayout {
             }
             case "getRoom": {
                 StringBuilder q = new StringBuilder("/room?");
-                q.append("after=").append(Math.max(0L, payload.optLong("after", 0L)));
+                long after = Math.max(0L, payload.optLong("after", 0L));
+                q.append("after=").append(after);
                 long before = payload.optLong("before", 0L);
                 if (before > 0L) q.append("&before=").append(before);
                 int limit = payload.optInt("limit", 40);
+                // A full history page can repeatedly exceed the relay timeout.
+                // Only page backwards: forward deltas must remain contiguous.
+                if (after == 0 && client.isPreferringTailnet()) {
+                    limit = Math.min(limit, before > 0 ? 6 : 4);
+                }
                 if (limit > 0) q.append("&limit=").append(Math.min(100, limit));
                 String wsId = payload.optString("workspaceId", "");
                 if (!wsId.isEmpty()) q.append("&workspaceId=").append(enc(wsId));
@@ -325,14 +371,23 @@ final class RoomScreen extends FrameLayout {
         }
     }
 
+    void networkChanged() {
+        client.networkChanged();
+        if (!paused && !closed) postEvent("lifecycle", "network");
+    }
+
     void resume() {
         paused = false;
+        lastPollAt = SystemClock.elapsedRealtime();
+        removeCallbacks(bridgeWatch);
+        postDelayed(bridgeWatch, 15000);
         webView.onResume();
         postEvent("lifecycle", "resumed");
     }
 
     void pause() {
         paused = true;
+        removeCallbacks(bridgeWatch);
         postEvent("lifecycle", "paused");
         webView.onPause();
     }
@@ -340,6 +395,7 @@ final class RoomScreen extends FrameLayout {
     void close() {
         closed = true;
         paused = true;
+        removeCallbacks(bridgeWatch);
         if (nativePort != null) {
             try { nativePort.close(); } catch (Throwable ignored) {}
             nativePort = null;

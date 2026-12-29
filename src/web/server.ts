@@ -14,6 +14,7 @@ import {
   resolveQuote,
 } from './message-reference.js';
 import { MemoryError, changeMemory, evidence, readEvidence, readMemories, withMemoryLock, type MemoryInput } from '../core/memory-store.js';
+import { resolveDecisionChain } from '../core/decision-policy.js';
 import { getProjectMemoryPath, loadProjectMemory, saveProjectMemory } from '../core/memory.js';
 import { formatUserMessagePayload } from '../core/lineage.js';
 import { TaskNotAcceptedError } from '../core/room.js';
@@ -41,6 +42,7 @@ import { WorkspaceHub } from './workspace-hub.js';
 import { RequestError } from './workspace-runtime.js';
 import { WslSession, type WslLauncher } from './wsl-session.js';
 import { PhoneAccess, phoneHost } from './phone.js';
+import { quotas } from './quotas.js';
 import { PhoneTailnet, type PhoneTailnetController } from './phone-tailnet.js';
 import { RoomPhone } from './room-phone.js';
 
@@ -408,6 +410,12 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           wsl.proxy(connection, req, res, parsedUrl);
           return;
         }
+        if (pathname === '/api/subscription-quotas' && (method === 'GET' || method === 'POST')) {
+          if (remote || !view) throw new RequestError(403, '仅本机可查看订阅额度。');
+          res.setHeader('Cache-Control', 'no-store');
+          sendJson(res, 200, await quotas(method === 'POST'));
+          return;
+        }
         if (method === 'GET' && pathname === '/api/wsl') {
           sendJson(res, 200, wsl?.status() ?? { available: false });
           return;
@@ -686,6 +694,21 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         checkRoom(requireWritableRoot);
         return body;
       };
+      const analyticsRoute = /^\/api\/analytics\/(summary|requests|requests\.csv|heatmap)$/.exec(pathname);
+      if (method === 'GET' && analyticsRoute) {
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        res.setHeader('Cache-Control', 'no-store');
+        const data = await hub.analytics(capturedScope.workspaceId, analyticsRoute[1]!, parsedUrl.searchParams, controller.signal);
+        if (res.destroyed) return;
+        checkRoom();
+        if (typeof data === 'string') {
+          res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+          res.setHeader('Content-Disposition', 'attachment; filename="stormic-usage.csv"');
+          res.end(data);
+        } else sendJson(res, 200, data);
+        return;
+      }
       const requireIdleRoom = () => {
         if (room.isBusy) throw new RequestError(409, '当前有讨论回合进行中，请先等待或中止。');
         const rootState = runtime.getRoomExecutionRootState(room, true);
@@ -922,6 +945,10 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       if (pathname === '/api/memory/entries' && (method === 'GET' || method === 'POST')) {
         const root = room.getExecutionRootId();
         if (room.strictBlind) throw new RequestError(409, '严格盲发期间暂停记忆管理');
+        // Pending proposals have no journal offset until they are confirmed.
+        const canAccessEntry = (entry: { root: string; source?: Parameters<typeof readEvidence>[1] }) =>
+          entry.root === root && (!entry.source || (room.canAccessMemorySource(entry.source.sessionId) &&
+            !!readEvidence(runtime.cwd, { ...entry.source }, true)));
         if (method === 'POST') {
           const body = await readBody(true);
           if (body.workspaceId !== runtime.id || body.root !== root || body.sessionId !== room.sessionId ||
@@ -930,38 +957,80 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           if (body.messageId !== undefined && (!msg || !['user','agent'].includes(msg.role) ||
               msg.meta?.status || (msg.meta?.quote as { origin?: unknown } | undefined)?.origin || msg.phase === 'roundtable:aside' ||
               msg.meta?.compactionOutput || body.action !== 'create')) throw new RequestError(409, '消息不可用');
+          for (const ref of [body.id, body.targetId]) {
+            if (ref === undefined) continue;
+            const record = typeof ref === 'string' && readMemories(runtime.cwd).entries.get(ref);
+            if (!record || !canAccessEntry(record)) throw new RequestError(409, '记录不存在或来源不可用');
+          }
           const changed = changeMemory(runtime.cwd, root, body as unknown as MemoryInput,
             msg ? evidence(room.sessionId, msg) : undefined);
           let entry;
-          if (changed && body.action === 'create') {
-            const latest = readMemories(runtime.cwd)
-              .list(root)
-              .filter(e => e.status === 'active')
-              .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-            if (latest) entry = latest;
+          let targetEntry;
+          if (changed) {
+            const latestStore = readMemories(runtime.cwd);
+            if (body.action === 'create') {
+              entry = latestStore
+                .list(root)
+                .filter(e => e.status === 'active')
+                .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+            } else if (typeof body.id === 'string') {
+              entry = latestStore.entries.get(body.id);
+              if (body.action === 'resolveDecision' && typeof body.targetId === 'string') {
+                targetEntry = latestStore.entries.get(body.targetId);
+              }
+            }
+            hub.broadcastStateSync(runtime);
           }
-          if (changed) hub.broadcastStateSync(runtime);
-          sendJson(res, 200, entry ? { changed, entry } : { changed });
+          sendJson(res, 200, { changed, ...(entry && canAccessEntry(entry) ? { entry } : {}),
+            ...(targetEntry && canAccessEntry(targetEntry) ? { targetEntry } : {}) });
           return;
         }
         const store = readMemories(runtime.cwd);
         const id = parsedUrl.searchParams.get('source');
         if (id) {
           const item = store.entries.get(id);
-          const record = item?.root === root && item.source && readEvidence(runtime.cwd, { ...item.source }, true);
-          if (!record) throw new RequestError(409, '来源已删除或变更');
+          const record = item?.root === root && item.source && room.canAccessMemorySource(item.source.sessionId) &&
+            readEvidence(runtime.cwd, { ...item.source }, true);
+          if (!record) throw new RequestError(409, '来源已删除或无权访问');
           sendJson(res, 200, { text: record.content, author: record.senderName });
+          return;
+        }
+        const chainId = parsedUrl.searchParams.get('chain');
+        if (chainId) {
+          let head = store.entries.get(chainId);
+          if (!head || !canAccessEntry(head)) throw new RequestError(409, '决定不存在或无权访问');
+          const seen = new Set<string>([head.id]);
+          while (head.replaces) {
+            const prev = store.entries.get(head.replaces);
+            if (!prev || prev.root !== root || prev.type !== 'decision' || prev.replacedBy !== head.id || seen.has(prev.id)) break;
+            if (!canAccessEntry(prev)) break;
+            seen.add(prev.id);
+            head = prev;
+          }
+          const result = resolveDecisionChain(store.entries, root, head.id, canAccessEntry);
+          if (result.status === 'resolved' && store.hasConflict(result.current)) {
+            throw new RequestError(409, '决定冲突，待人工裁决');
+          }
+          sendJson(res, 200, {
+            status: result.status,
+            ...(result.status === 'resolved' ? { currentId: result.current.id } : {}),
+            chain: result.chain.map(e => ({
+              ...e,
+              stale: !canAccessEntry(e),
+            })),
+          });
           return;
         }
         const q = parsedUrl.searchParams.get('q')?.toLowerCase().trim();
         const offset = Math.max(0, Number(parsedUrl.searchParams.get('offset')) || 0);
+        const targetsOnly = parsedUrl.searchParams.get('targets') === 'active';
         const entries = store.list(root).filter(e => e.status !== 'rejected' &&
-          (!q || [e.id,e.content,e.reason,e.invalidationCondition,...e.topics,...e.files].join(' ').toLowerCase().includes(q)));
+          (!targetsOnly || (e.type === 'decision' && e.status === 'active')) && canAccessEntry(e) &&
+          (!q || [e.id,e.content,e.reason,e.invalidationCondition,...e.topics,...e.files,...(e.aliases ?? [])].join(' ').toLowerCase().includes(q)));
         entries.sort((a,b) => Number(b.status === 'candidate') - Number(a.status === 'candidate') ||
           b.updatedAt - a.updatedAt);
-        sendJson(res, 200, { entries: entries.slice(offset, offset + 30).map(e => ({
-          ...e, stale: !!e.source && e.status === 'active' && !readEvidence(runtime.cwd, e.source),
-        })), total: entries.length, root });
+        sendJson(res, 200, { entries: entries.slice(offset, offset + 30).map(e => ({ ...e, stale: false, decisionConflict: store.hasConflict(e) })),
+          total: entries.length, root });
         return;
       }
 
@@ -1509,7 +1578,16 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         const body = await readBody(true);
         requireIdleRoom();
         const agentId = typeof body.agentId === 'string' ? body.agentId : undefined;
-        startProtocol(res, () => room.compactSession(agentId));
+        const resetBindings = body.resetBindings === true;
+        startProtocol(res, () => room.compactSession(agentId, { resetBindings }));
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/context/maintenance/cancel') {
+        await readBody(false);
+        const canceled = room.cancelMaintenance();
+        hub.broadcastStateSync(runtime, false, room);
+        sendJson(res, 200, { ok: true, canceled, state: hub.getSnapshotFor(runtime, room, capturedScope.epoch) });
         return;
       }
 
@@ -1564,6 +1642,20 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         const turnId = typeof body.turnId === 'string' && body.turnId.trim() ? body.turnId.trim() : undefined;
         const aborted = runtime.stop(room, agentId || turnId ? { agentId, turnId } : undefined);
         sendJson(res, 200, { aborted, ...(agentId ? { agentId } : {}), ...(turnId ? { turnId } : {}) });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/memory/reeval') {
+        const body = await readBody(true);
+        requireIdleRoom();
+        if (room.strictBlind) throw new RequestError(409, '严格盲发期间暂停重评');
+        if (body.workspaceId !== undefined && body.workspaceId !== runtime.id) throw new RequestError(409, '工作区已变化。');
+        if (body.sessionId !== undefined && body.sessionId !== room.sessionId) throw new RequestError(409, '会话已切换。');
+        const seq = body.replyToSeq;
+        if (typeof seq !== 'number' || !Number.isSafeInteger(seq)) throw new RequestError(400, '请选择原提问。');
+        const id = body.agentId;
+        if (typeof id !== 'string') throw new RequestError(400, '请选择重评成员。');
+        startProtocol(res, () => room.reEvaluateWithFreshSession(seq, id));
         return;
       }
 
@@ -1721,6 +1813,21 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         return;
       }
 
+      const handoffMatch = method === 'POST' ? /^\/api\/agents\/([^/]+)\/handoff$/.exec(pathname) : null;
+      if (handoffMatch?.[1]) {
+        const body = await readBody(false);
+        const agentId = decodeURIComponent(handoffMatch[1]);
+        const pending = body.pending !== false;
+        const ok = room.queueAgentHandoff(agentId, pending);
+        if (!ok) {
+          sendJson(res, 404, { error: '未找到指定 Agent' });
+          return;
+        }
+        hub.broadcastStateSync(runtime, false, room);
+        sendJson(res, 200, { ok: true, state: hub.getSnapshotFor(runtime, room, capturedScope.epoch) });
+        return;
+      }
+
       const effortMatch = method === 'PATCH' ? /^\/api\/agents\/([^/]+)\/effort$/.exec(pathname) : null;
       if (effortMatch?.[1]) {
         const body = await readBody(false);
@@ -1862,6 +1969,24 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         if (maxWaveDurationMs !== undefined) patch.maxWaveDurationMs = maxWaveDurationMs;
         if (turnTimeoutMs !== undefined) patch.turnTimeoutMs = turnTimeoutMs;
         if (typeof body.autoStartGoals === 'boolean') patch.autoStartGoals = body.autoStartGoals;
+        if (body.contextPolicy !== undefined) {
+          if (!body.contextPolicy || typeof body.contextPolicy !== 'object' || Array.isArray(body.contextPolicy)) {
+            throw new RequestError(400, '上下文策略配置格式无效。');
+          }
+          const rawCp = body.contextPolicy as Record<string, unknown>;
+          const cpPatch: Partial<NonNullable<BrainstormConfig['contextPolicy']>> = {};
+          for (const key of ['autoCompact', 'autoHandoff', 'autoRecall', 'dynamicBudget'] as const) {
+            if (rawCp[key] !== undefined) {
+              if (typeof rawCp[key] !== 'boolean') {
+                throw new RequestError(400, `上下文策略字段 ${key} 必须是布尔值。`);
+              }
+              cpPatch[key] = rawCp[key];
+            }
+          }
+          if (Object.keys(cpPatch).length > 0) {
+            patch.contextPolicy = { ...(cfg.contextPolicy ?? {}), ...cpPatch };
+          }
+        }
         const applyPermission = () => {
           if (permissionMode && room.setPermissionMode(permissionMode)) {
             runtime.resetBindings(room);
@@ -1893,6 +2018,9 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           runtime.scheduleConcurrency(room.getExecutionRootId());
         }
         Object.assign(cfg, patch);
+        if (patch.contextPolicy) {
+          room.setContextPolicy(patch.contextPolicy);
+        }
         if (typeof body.pinnedBrief === 'string') room.setPinnedBrief(body.pinnedBrief);
         const presetApplied = typeof body.presetId === 'string' && hub.applySharedPreset(body.presetId);
         if (presetApplied) {

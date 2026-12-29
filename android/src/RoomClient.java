@@ -5,6 +5,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
 import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -91,6 +94,7 @@ final class RoomClient {
     private JSONObject directRequest(String target, String path, String json, int connectTimeoutMs) throws IOException {
         HttpsURLConnection conn = (HttpsURLConnection) new URL("https://" + target + path)
             .openConnection(Proxy.NO_PROXY);
+        boolean consumed = false;
         try {
             conn.setSSLSocketFactory(sockets);
             conn.setInstanceFollowRedirects(false);
@@ -104,7 +108,16 @@ final class RoomClient {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
                 conn.setFixedLengthStreamingMode(body.length);
-                try (OutputStream out = conn.getOutputStream()) { out.write(body); }
+                // A different Wi-Fi may silently drop the old LAN address. Only
+                // a timeout before we have sent any body is safe to fail over.
+                OutputStream stream;
+                try { stream = conn.getOutputStream(); }
+                catch (SocketTimeoutException timeout) {
+                    NoRouteToHostException unavailable = new NoRouteToHostException("Connection timed out before upload");
+                    unavailable.initCause(timeout);
+                    throw unavailable;
+                }
+                try (OutputStream out = stream) { out.write(body); }
             }
             int status = conn.getResponseCode();
             if (status == 401) throw new Expired();
@@ -130,9 +143,27 @@ final class RoomClient {
                     if (buffer.size() + n > 8 * 1024 * 1024) throw new IOException("Response too large");
                     buffer.write(chunk, 0, n);
                 }
-                return new JSONObject(buffer.toString("UTF-8"));
+                JSONObject result = new JSONObject(buffer.toString("UTF-8"));
+                consumed = true;
+                return result;
             }
         } catch (JSONException e) { throw new IOException(e); }
+        finally { if (!consumed) conn.disconnect(); }
+    }
+
+    void networkChanged() {
+        lastLanFailAt = 0;
+        if (tailnetAddress != null && !TailnetBridge.hasLanTransport()) preferTailnet = true;
+    }
+
+    // Never repeat an ambiguous POST across transports.
+    private boolean mayFailOver(String json, IOException e) {
+        return json == null || e instanceof ConnectException || e instanceof NoRouteToHostException;
+    }
+
+    private static String endpoint(String path) {
+        int pos = path.indexOf('?');
+        return pos < 0 ? path : path.substring(0, pos);
     }
 
     boolean isPreferringTailnet() {
@@ -146,24 +177,34 @@ final class RoomClient {
             long elapsed = System.currentTimeMillis() - t0;
             String code = res.optString("code", "");
             if ("expired".equals(code)) {
-                Log.i(TAG, path + " via=tailnet ms=" + elapsed + " expired");
+                Log.i(TAG, endpoint(path) + " via=tailnet ms=" + elapsed + " expired");
                 throw new Expired();
             }
             if ("rejected".equals(code)) {
-                Log.i(TAG, path + " via=tailnet ms=" + elapsed + " rejected=" + res.optInt("status", 409));
+                Log.i(TAG, endpoint(path) + " via=tailnet ms=" + elapsed + " rejected=" + res.optInt("status", 409));
                 throw new Rejected(res.optInt("status", 409), res.optString("error", ""));
             }
             if ("tls".equals(code)) {
-                Log.w(TAG, path + " via=tailnet ms=" + elapsed + " tls=" + res.optString("error"));
+                Log.w(TAG, endpoint(path) + " via=tailnet ms=" + elapsed + " tls failure");
                 throw new SSLException(res.optString("error", "TLS pin mismatch"));
             }
             if (res.optInt("status", 0) != 200) {
-                Log.w(TAG, path + " via=tailnet ms=" + elapsed + " err=" + res.optString("error"));
-                throw new IOException(res.optString("error", "Tailnet request failed"));
+                String detail = res.optString("error", "");
+                boolean refused = detail.contains("connection was refused") || detail.contains("connection refused");
+                String failure = refused ? "refused" :
+                    detail.contains("reading body") ? "body timeout" :
+                    detail.contains("awaiting headers") ? "headers timeout" :
+                    detail.contains("deadline exceeded") || detail.contains("timeout") ? "timeout" :
+                    detail.contains("reset by peer") ? "reset" :
+                    detail.contains("EOF") ? "EOF" : "network error";
+                Log.w(TAG, endpoint(path) + " via=tailnet ms=" + elapsed + " " + failure);
+                if (refused) throw new ConnectException("Tailnet listener refused");
+                throw new IOException("Tailnet request failed");
             }
-            Log.i(TAG, path + " via=tailnet ms=" + elapsed + " ok");
+            String body = res.optString("body", "{}");
+            Log.i(TAG, endpoint(path) + " via=tailnet ms=" + elapsed + " ok chars=" + body.length());
             try {
-                return new JSONObject(res.optString("body", "{}"));
+                return new JSONObject(body);
             } catch (JSONException e) {
                 throw new IOException(e);
             }
@@ -193,14 +234,14 @@ final class RoomClient {
             long t0 = System.currentTimeMillis();
             try {
                 JSONObject res = directRequest(lanAddress, path, json, hasBoth ? 1200 : 4500);
-                Log.i(TAG, path + " via=lan ms=" + (System.currentTimeMillis() - t0) + " ok");
+                Log.i(TAG, endpoint(path) + " via=lan ms=" + (System.currentTimeMillis() - t0) + " ok");
                 return res;
             } catch (Expired | Rejected | SSLException fatal) {
                 throw fatal;
             } catch (IOException lanErr) {
                 lastLanFailAt = System.currentTimeMillis();
-                Log.w(TAG, path + " via=lan ms=" + (lastLanFailAt - t0) + " fail");
-                if (tailnetAddress == null) throw lanErr;
+                Log.w(TAG, endpoint(path) + " via=lan ms=" + (lastLanFailAt - t0) + " fail");
+                if (tailnetAddress == null || !mayFailOver(json, lanErr)) throw lanErr;
                 JSONObject res = tailnetRequest(path, json);
                 preferTailnet = true;
                 return res;
@@ -211,13 +252,15 @@ final class RoomClient {
         } catch (Expired | Rejected | SSLException fatal) {
             throw fatal;
         } catch (IOException tailnetErr) {
-            if (shouldSkipLanRetry()) throw tailnetErr;
+            if (shouldSkipLanRetry() || !mayFailOver(json, tailnetErr)) throw tailnetErr;
             long t0 = System.currentTimeMillis();
             try {
                 JSONObject res = directRequest(lanAddress, path, json, 1400);
                 preferTailnet = false;
-                Log.i(TAG, path + " via=lan-fallback ms=" + (System.currentTimeMillis() - t0) + " ok");
+                Log.i(TAG, endpoint(path) + " via=lan-fallback ms=" + (System.currentTimeMillis() - t0) + " ok");
                 return res;
+            } catch (Expired | Rejected | SSLException fatal) {
+                throw fatal;
             } catch (IOException lanErr) {
                 lastLanFailAt = System.currentTimeMillis();
                 throw tailnetErr;

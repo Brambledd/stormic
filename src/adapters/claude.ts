@@ -11,6 +11,7 @@ export interface ClaudeParseState {
   currentMessageId?: string;
   streamedMessageIds: Set<string>;
   streamedThinkingMessageIds: Set<string>;
+  snapshots?: Map<string, Record<string, unknown>>;
   lastUsage?: TokenUsage;
 }
 
@@ -30,13 +31,26 @@ function summarizeToolInput(input: unknown): string | undefined {
 function parseClaudeUsage(raw: unknown): TokenUsage | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const u = raw as Record<string, unknown>;
-  const input =
-    (typeof u.input_tokens === 'number' ? u.input_tokens : 0) +
-    (typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0) +
-    (typeof u.cache_creation_input_tokens === 'number' ? u.cache_creation_input_tokens : 0);
-  const output = typeof u.output_tokens === 'number' ? u.output_tokens : 0;
-  if (input === 0 && output === 0) return undefined;
-  return { inputTokens: input, outputTokens: output, totalTokens: input + output };
+  const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+  const input = count(u.input_tokens), output = count(u.output_tokens);
+  const read = count(u.cache_read_input_tokens), write = count(u.cache_creation_input_tokens);
+  if ([input, output, read, write].every(v => v === undefined)) return;
+  return { inputTokens: input, outputTokens: output, cachedInputTokens: read, cacheCreationTokens: write,
+    cacheAccounting: 'separate', totalTokens: count(u.total_tokens) ?? (input ?? 0) + (output ?? 0) + (read ?? 0) + (write ?? 0) };
+}
+
+// message_delta reports a snapshot. An assistant echo can refer to the same message.
+function observeUsage(state: ClaudeParseState, id: string | undefined, raw: unknown) {
+  if (!id || !raw || typeof raw !== 'object') return;
+  const snapshots = state.snapshots ??= new Map();
+  snapshots.set(id, { ...snapshots.get(id), ...raw });
+  const usages = [...snapshots.values()].map(parseClaudeUsage).filter((u): u is TokenUsage => !!u);
+  if (!usages.length) return;
+  const sum = (key: 'inputTokens'|'outputTokens'|'cachedInputTokens'|'cacheCreationTokens'|'totalTokens') =>
+    usages.some(u => u[key] !== undefined) ? usages.reduce((n, u) => n + (u[key] ?? 0), 0) : undefined;
+  state.lastUsage = { quality: 'partial', cacheAccounting: 'separate', inputTokens: sum('inputTokens'),
+    outputTokens: sum('outputTokens'), cachedInputTokens: sum('cachedInputTokens'),
+    cacheCreationTokens: sum('cacheCreationTokens'), totalTokens: sum('totalTokens') };
 }
 
 export function createClaudeParseState(): ClaudeParseState {
@@ -60,9 +74,11 @@ export function parseClaudeNdjsonEvent(raw: unknown, state: ClaudeParseState): A
       const msg = s.message as Record<string, unknown> | undefined;
       if (typeof msg?.id === 'string') {
         state.currentMessageId = msg.id;
+        observeUsage(state, msg.id, msg.usage);
       }
       return [];
     }
+    if (s.type === 'message_delta') observeUsage(state, state.currentMessageId, s.usage);
     if (s.type === 'message_stop') {
       state.currentMessageId = undefined;
       return [];
@@ -88,6 +104,7 @@ export function parseClaudeNdjsonEvent(raw: unknown, state: ClaudeParseState): A
   if (e.type === 'assistant' && typeof e.message === 'object' && e.message !== null) {
     const msg = e.message as Record<string, unknown>;
     const msgId = typeof msg.id === 'string' ? msg.id : undefined;
+    observeUsage(state, msgId, msg.usage);
     const alreadyStreamed = msgId ? state.streamedMessageIds.has(msgId) : false;
     const alreadyStreamedThinking = msgId ? state.streamedThinkingMessageIds.has(msgId) : false;
     const content = Array.isArray(msg.content) ? msg.content : [];
@@ -125,6 +142,7 @@ export function parseClaudeNdjsonEvent(raw: unknown, state: ClaudeParseState): A
   }
 
   if (e.type === 'result') {
+    state.lastUsage = parseClaudeUsage(e.usage) ?? state.lastUsage;
     if (e.is_error === true || e.subtype === 'error') {
       const errMsg =
         typeof e.error === 'string'
@@ -135,7 +153,7 @@ export function parseClaudeNdjsonEvent(raw: unknown, state: ClaudeParseState): A
       return [{ type: 'error', message: errMsg }];
     }
     if (e.subtype === 'success') {
-      const usage = parseClaudeUsage(e.usage) ?? state.lastUsage;
+      const usage = state.lastUsage;
       return [{ type: 'done', finalText: typeof e.result === 'string' ? e.result : undefined, usage }];
     }
   }

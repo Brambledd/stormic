@@ -10,7 +10,7 @@
   border-radius: 7px;
   border: 1px solid var(--border-dim);
   padding: 5px 8px;
-  background: white;
+  background: var(--bg-panel);
   color: var(--text-secondary);
   cursor: pointer;
   font-size: 12px;
@@ -36,9 +36,9 @@
   line-height: 1.6;
 }
 #wf-outline header { display: flex; align-items: center; justify-content: space-between; color: var(--text-primary); }
-#wf-outline :is(button, select) { background: white; border: 1px solid var(--border-dim); padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+#wf-outline :is(button, select) { background: var(--bg-panel); border: 1px solid var(--border-dim); padding: 7px 10px; border-radius: 8px; cursor: pointer; }
 #wf-outline button:disabled { opacity: .5; cursor: default; }
-#wf-outline #wf-restore { background: var(--accent-ink); color: white; }
+#wf-outline #wf-restore { background: var(--accent-ink); color: var(--on-ink); }
 #wf-outline :is(details,p), #wf-summary { margin: 10px 0; }
 #wf-outline summary { cursor: pointer; }
 #wf-sources { max-height: 38dvh; overflow-y: auto; }

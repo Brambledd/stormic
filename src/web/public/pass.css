@@ -15,7 +15,7 @@
 .pass-over { outline: 2px solid var(--accent-ink) !important; background: var(--accent-ink-soft) !important; }
 .pass-ghost, .pass-rail, #pass-picker, #pass-conflict {
   border: 1px solid var(--border-dim);
-  background: #fff;
+  background: var(--bg-panel);
   color: var(--text-primary);
   border-radius: 14px;
   padding: 14px;
@@ -81,21 +81,21 @@
   outline: none !important;
   border-style: solid;
   border-color: var(--accent-ink);
-  background: #f0f4f8 !important;
+  background: light-dark(#f0f4f8, #2c3036) !important;
   transform: scale(1.05);
   box-shadow: 0 16px 36px rgba(35, 38, 43, 0.2);
 }
 .pass-bucket-brief.pass-over .pass-bucket-icon {
   background: var(--accent-ink);
-  color: #fff;
+  color: var(--on-ink);
 }
 .pass-bucket-memory.pass-over .pass-bucket-icon {
   background: #3d6b57;
-  color: #fff;
+  color: white;
 }
 .pass-bucket-memory.pass-over {
   border-color: #3d6b57;
-  background: #eef6f2 !important;
+  background: light-dark(#eef6f2, #2c3036) !important;
 }
 #pass-picker, #pass-conflict { width: min(390px, 92vw); max-height: 78dvh; margin: auto; }
 #pass-picker::backdrop, #pass-conflict::backdrop { background: #23262b30; }

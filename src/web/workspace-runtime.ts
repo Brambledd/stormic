@@ -1167,6 +1167,7 @@ export class WorkspaceRuntime {
       roomMemberIds: room.getRoomMemberIds(),
       hasExplicitMembers: room.hasExplicitMembers(),
       nativeSessions: room.getNativeSessionSummaries(),
+      contextHealth: room.getContextHealth(),
       totalTokens,
       tokenBreakdown: byModel,
       presets: TEAM_PRESETS.map((p) => ({ id: p.id, name: p.name, description: p.description })),

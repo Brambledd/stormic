@@ -133,12 +133,14 @@ await withFixture('room', async ({ dir, shotsDir, gates, release, waitForSignal 
       await targetPage.locator('#new-session-popover').waitFor({ state: 'hidden' });
     };
 
+    await page.locator('#btn-settings').click();
     await page.locator('#btn-manage-agents').click();
     await page.locator('.studio-node-row').first().click();
     assert.doesNotMatch(await page.locator('.studio-modal').innerText(), /🦊|undefined/);
     assert.equal(await page.locator('#f-avatar').count(), 0);
     await page.locator('#btn-close-studio').click();
 
+    await page.locator('#btn-settings').click();
     await page.locator('#btn-manage-agents').click();
     await page.locator('#cfg-preset').selectOption('arch-review');
     await page.locator('#preset-preview').waitFor();
@@ -1092,4 +1094,6 @@ await withFixture('room', async ({ dir, shotsDir, gates, release, waitForSignal 
 });
 
 if (!process.argv.includes('--serve')) await import('./discussion-browser.mjs');
+if (!process.argv.includes('--serve')) await import('./language-browser.mjs');
 if (!process.argv.includes('--serve')) await import('./goal-browser.mjs');
+if (!process.argv.includes('--serve')) await import('./analytics-browser.mjs');

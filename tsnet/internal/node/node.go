@@ -507,6 +507,16 @@ func (m *Manager) Stop() {
 	}
 }
 
+// Discard sockets cached on a previous network without interrupting active calls.
+func (m *Manager) CloseIdleConnections() {
+	m.mu.Lock()
+	pool := m.httpPool
+	m.mu.Unlock()
+	if pool != nil {
+		pool.transport.CloseIdleConnections()
+	}
+}
+
 func isAllowedRemoteIP(host string) bool {
 	ip := net.ParseIP(host).To4()
 	if ip == nil {
@@ -624,8 +634,8 @@ func (m *Manager) PinnedHTTPSRequest(address, path, pinHex, token, bodyJSON stri
 
 	resp, err := doOnce()
 	// If a pooled Keep-Alive connection was dropped by an idle NAT/proxy (EOF/reset),
-	// clear idle sockets and retry once on a fresh connection.
-	if err != nil && !errors.Is(err, errTLSPinVerify) && (errors.Is(err, io.EOF) || strings.Contains(err.Error(), "EOF") || strings.Contains(err.Error(), "reset by peer")) {
+	// retry reads only. An interrupted POST may already have been accepted.
+	if bodyJSON == "" && err != nil && !errors.Is(err, errTLSPinVerify) && (errors.Is(err, io.EOF) || strings.Contains(err.Error(), "EOF") || strings.Contains(err.Error(), "reset by peer")) {
 		transport.CloseIdleConnections()
 		resp, err = doOnce()
 	}

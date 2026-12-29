@@ -1,3 +1,4 @@
+import { displayUsage, type LegacyReadings } from './display-usage.js';
 import { PRODUCT_NAME, dataDirName } from './brand.js';
 import { open, lstat, realpath, readdir } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
@@ -30,7 +31,6 @@ import type {
   SessionMeta,
   SessionRecord,
   SessionSummary,
-  TokenUsage,
   TurnRecord,
   TurnStatus,
 } from './types.js';
@@ -481,7 +481,11 @@ export class SessionStore {
   appendCompaction(id: string, compaction: SessionCompaction, output?: Message, resetIds?: Iterable<string>): void {
     if (output) {
       // Older readers honor the tombstones. Current readers apply the reset only on the commit line.
-      for (const agentId of resetIds ?? []) {
+      // For decoupled commits (`preserveBindings: true`), only emit tombstones for agents actually reset.
+      const effectiveResetIds = compaction.preserveBindings
+        ? (compaction.resetAgentIds ?? [])
+        : (resetIds ?? []);
+      for (const agentId of effectiveResetIds) {
         this.append(id, { type: 'agent_state', agentId, state: { lastSeenSeq: 0 }, pendingReset: compaction.id });
       }
       this.append(id, { type: 'message', message: output, commit: compaction });
@@ -523,7 +527,11 @@ export class SessionStore {
           messages.push(entry.message);
           if (entry.commit) {
             entries.push(entry.commit);
-            for (const key of Object.keys(agentStates)) delete agentStates[key];
+            if (entry.commit.preserveBindings) {
+              for (const key of entry.commit.resetAgentIds ?? []) delete agentStates[key];
+            } else {
+              for (const key of Object.keys(agentStates)) delete agentStates[key];
+            }
           }
         } else if (entry.type === 'agent_state' && !entry.pendingReset) {
           agentStates[entry.agentId] = entry.state;
@@ -958,6 +966,7 @@ export function summarizeTokenBreakdown(messages: readonly Message[]) {
 
 /** Each room owns an append-only message array. Recreate the accumulator on room swap. */
 export function createTokenSummary() {
+  const readings: LegacyReadings = {};
   const buckets = new Map<
     string,
     {
@@ -970,6 +979,9 @@ export function createTokenSummary() {
       inputTokens: number;
       outputTokens: number;
       cachedInputTokens: number;
+      cacheHits: number;
+      cacheInput: number;
+      explicitCache: boolean;
       thinkingTokens: number;
       totalTokens: number;
       durationMs: number;
@@ -1001,7 +1013,7 @@ export function createTokenSummary() {
           turns: 0,
           inputTokens: 0,
           outputTokens: 0,
-          cachedInputTokens: 0,
+          cachedInputTokens: 0, cacheHits: 0, cacheInput: 0, explicitCache: false,
           thinkingTokens: 0,
           totalTokens: 0,
           durationMs: 0,
@@ -1022,7 +1034,7 @@ export function createTokenSummary() {
         entry.ttftCount += 1;
       }
 
-      const u = m.meta?.usage as TokenUsage | undefined;
+      const u = displayUsage(m, readings);
       if (u) {
         const inp = typeof u.inputTokens === 'number' ? u.inputTokens : 0;
         const out = typeof u.outputTokens === 'number' ? u.outputTokens : 0;
@@ -1036,6 +1048,13 @@ export function createTokenSummary() {
         entry.inputTokens += inp;
         entry.outputTokens += out;
         entry.cachedInputTokens += cached;
+        if (u.cacheAccounting) entry.explicitCache = true;
+        const eligible = u.cacheAccounting === 'included' ? inp : u.cacheAccounting === 'separate'
+          ? inp + cached + (u.cacheCreationTokens ?? 0) : 0;
+        if (u.quality !== 'partial' && u.cachedInputTokens !== undefined && eligible >= cached && eligible > 0) {
+          entry.cacheHits += cached;
+          entry.cacheInput += eligible;
+        }
         entry.thinkingTokens += think;
         entry.totalTokens += msgTotal;
         totalTokens += msgTotal;
@@ -1053,6 +1072,7 @@ export function createTokenSummary() {
         inputTokens: entry.inputTokens,
         outputTokens: entry.outputTokens,
         cachedInputTokens: entry.cachedInputTokens,
+        ...(entry.explicitCache ? { cacheHitRate: entry.cacheInput ? entry.cacheHits / entry.cacheInput : null } : {}),
         thinkingTokens: entry.thinkingTokens,
         totalTokens: entry.totalTokens,
         durationMs: entry.durationMs,

@@ -1,3 +1,4 @@
+import { t } from './modules/i18n.js';
 /**
  * Lightweight Markdown renderer tailored for
  * multi-agent technical brainstorming (headings, fenced code blocks with copy,
@@ -32,9 +33,9 @@ function fileButton(raw, label, { explicit = false, interactive = false } = {}) 
   const end = suffix?.[2] || line;
   const safe = escapeHtml(path);
   if (interactive) {
-    return `<button type="button" class="file-ref" data-file-ref="${safe}" data-interactive="true" title="在沙箱中预览 ${safe}" aria-haspopup="dialog" aria-controls="html-preview">${escapeHtml(label)}</button>`;
+    return `<button type="button" class="file-ref" data-file-ref="${safe}" data-interactive="true" title="${t('在沙箱中预览')} ${safe}" aria-haspopup="dialog" aria-controls="html-preview">${escapeHtml(label)}</button>`;
   }
-  return `<button type="button" class="file-ref" data-file-ref="${safe}" data-line="${line}" data-end="${end}" title="在侧边栏打开 ${escapeHtml(raw)}" aria-controls="panel-files">${escapeHtml(label || raw)}</button>`;
+  return `<button type="button" class="file-ref" data-file-ref="${safe}" data-line="${line}" data-end="${end}" title="${t('在侧边栏打开')} ${escapeHtml(raw)}" aria-controls="panel-files">${escapeHtml(label || raw)}</button>`;
 }
 
 function visualizationButton(payload) {
@@ -42,7 +43,7 @@ function visualizationButton(payload) {
   try { path = JSON.parse(payload)?.path; } catch { return null; }
   if (typeof path !== 'string' || !/\.html?$/i.test(path)) return null;
   const name = path.split(/[\\/]/).pop();
-  return fileButton(path, `交互预览 · ${name}`, { explicit: true, interactive: true });
+  return fileButton(path, `${t('交互预览 ·')} ${name}`, { explicit: true, interactive: true });
 }
 
 const delimiters = { '\\(': '\\)', '\\[': '\\]', '$$': '$$', '$': '$' };
@@ -115,7 +116,7 @@ function documentLink(path, label, image) {
   const target = escapeHtml(path);
   const caption = escapeHtml(label || path);
   // Reading a document must not fetch resources or follow local paths.
-  if (image) return `<span class="md-image-alt" title="${target}">图片 · ${caption}</span>`;
+  if (image) return `<span class="md-image-alt" title="${target}">${t('图片 ·')} ${caption}</span>`;
   if (/^https?:\/\/[^\s\x00-\x1f<>"\\]+$/i.test(path)) {
     return `<a href="${target}" target="_blank" rel="noopener noreferrer">${caption}</a>`;
   }
@@ -232,7 +233,7 @@ export function renderMarkdown(markdown, { files = false, filePreview = false } 
     const diagram = !filePreview && (label === 'MERMAID' || label === 'MERMAI');
     const safeCode = escapeHtml(code.replace(/\n$/, ''));
     codeBlocks.push(
-      `<div class="code-block"${diagram ? ' data-mermaid' : ''}><div class="code-head"><span>${escapeHtml(label)}</span><button class="code-copy" type="button" data-copy-code="${idx}">${filePreview ? '复制代码' : 'COPY'}</button></div><pre data-code-idx="${idx}"><code>${safeCode}</code></pre></div>`,
+      `<div class="code-block"${diagram ? ' data-mermaid' : ''}><div class="code-head"><span>${escapeHtml(label)}</span><button class="code-copy" type="button" data-copy-code="${idx}">${filePreview ? t('复制代码') : 'COPY'}</button></div><pre data-code-idx="${idx}"><code>${safeCode}</code></pre></div>`,
     );
     return `\n\u0000BLOCK${idx}\u0000\n`;
   });

@@ -127,6 +127,7 @@ describe('CLI NDJSON event parsers', () => {
     expect(usageDone[1]).toMatchObject({
       type: 'done',
       usage: {
+        cacheAccounting: 'separate',
         inputTokens: 100,
         cachedInputTokens: 20,
         outputTokens: 30,
@@ -229,6 +230,6 @@ describe('3-tier permission CLI arg mapping', () => {
       usage: { prompt_tokens: 80, completion_tokens: 40, total_tokens: 120, completion_tokens_details: { reasoning_tokens: 15 } },
     });
     expect(r2.events).toEqual([{ type: 'text_delta', text: '最终结论' }]);
-    expect(r2.usage).toEqual({ inputTokens: 80, outputTokens: 40, thinkingTokens: 15, totalTokens: 120 });
+    expect(r2.usage).toEqual({ cacheAccounting: 'included', inputTokens: 80, outputTokens: 40, thinkingTokens: 15, totalTokens: 120 });
   });
 });

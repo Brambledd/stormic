@@ -1,3 +1,5 @@
+import { scheduleQuotaRead } from './quotas.js';
+import { systemText, t } from './i18n.js';
 import { closeAllPopovers, renderContextTray, renderMembersPopover, restoreSessionDraft, saveSessionDraft, updatePrimaryButton } from './composer.js';
 import { syncMail } from './room-mail.js';
 import { closeLineageMap, updateLineageTopbarBadge } from './lineage-map.js';
@@ -15,7 +17,7 @@ import { resetFilePreview } from './file-preview.js';
 import { fetchGitStatus, reportGitPresence, onSessionChangedForGit, renderGitPanel, renderGitTopbarButton } from './git-panel.js';
 import { scrollController } from './scroll-controller.js';
 import { refreshMemories } from './memory.js';
-import { el, pushTelemetry, scopeKey, state, storagePrefix, toast, viewParams, wslId } from './state.js';
+import { phaseDetail, verifierName, verificationSummary, el, pushTelemetry, scopeKey, state, storagePrefix, toast, viewParams, wslId } from './state.js';
 import { renderStudioNodeList } from './studio.js';
 import { renderWorkspaceRecoveryBanner } from './workspaces.js';
 import {
@@ -55,6 +57,7 @@ export function applyStateSync(snapshot, patch = false) {
   const scopeChanged = nextScope !== prevScope;
   if (scopeChanged && prevScope) {
     closeLineageMap();
+    document.querySelector('#analytics-dialog[open]')?.close();
     document.querySelector('.goal-start-dialog[open]')?.close();
     scrollController.saveSessionPosition(prevScope);
     saveSessionDraft(prevScope);
@@ -122,6 +125,7 @@ export function applyStateSync(snapshot, patch = false) {
   state.roomMemberIds = Array.isArray(snapshot.roomMemberIds) ? [...snapshot.roomMemberIds] : null;
   state.hasExplicitMembers = Boolean(snapshot.hasExplicitMembers);
   state.nativeSessions = snapshot.nativeSessions || {};
+  state.contextHealth = snapshot.contextHealth || null;
   const previous = state.messages;
   state.messages = snapshot.messages || [];
   state.sessions = snapshot.sessions || [];
@@ -212,7 +216,7 @@ export function handleWireEvent(ev) {
       if (ev.reason === 'push') state.git.remote = null;
       if (state.git.status && ev.revision && ev.revision !== state.git.status.revision) {
         if (state.git.activePlan || el.gitDialog?.open) {
-          state.git.staleNotice = '仓库状态已发生变化，请刷新并核对后再操作。';
+          state.git.staleNotice = t('仓库状态已发生变化，请刷新并核对后再操作。');
         }
       }
       // The event may arrive while an older forced request is still in flight.
@@ -298,7 +302,7 @@ export function handleWireEvent(ev) {
         renderLiveBay();
       }
       if (ev.reason) {
-        pushTelemetry(`并行写入提示：${ev.reason}（本轮将禁用单独回滚）`, 'warn');
+        pushTelemetry(() => `${t('并行写入提示：')}${systemText(ev.reason)}${t('（本轮将禁用单独回滚）')}`, 'warn');
       }
       break;
     }
@@ -419,22 +423,23 @@ export function handleWireEvent(ev) {
       turn.tool = ev.toolName;
       turn.steps.push({ name: ev.toolName, summary: ev.summary || '' });
       scheduleLiveBayRender();
-      pushTelemetry(`${ev.agentName} 调用工具 ${ev.toolName}${ev.summary ? ` (${ev.summary})` : ''}`);
+      pushTelemetry(() => `${ev.agentName} ${t('调用工具')} ${ev.toolName}${ev.summary ? ` (${ev.summary})` : ''}`);
       break;
     }
 
     case 'turn_end':
+      scheduleQuotaRead();
       state.activeTurns.delete(ev.agentId);
       if (state.activeTurns.size === 0) {
         state.isBusy = false;
       }
       if (ev.status === 'failed') {
-        const err = ev.error || '未知错误';
-        toast(`${ev.agentName} 执行失败：${err}`, 'error');
-        pushTelemetry(`✖ ${ev.agentName} 失败: ${err}`, 'warn');
+        const err = systemText(ev.error) || t('未知错误');
+        toast(`${ev.agentName} ${t('执行失败：')}${err}`, 'error');
+        pushTelemetry(() => `✖ ${ev.agentName} ${t('失败:')} ${systemText(ev.error) || t('未知错误')}`, 'warn');
       } else if (ev.status === 'canceled') {
-        const reason = ev.error ? `：${ev.error}` : '';
-        pushTelemetry(`⏹ ${ev.agentName} 已中止${reason}`, 'warn');
+        const reason = () => ev.error ? ': ' + systemText(ev.error) : '';
+        pushTelemetry(() => `⏹ ${ev.agentName} ${t('已中止')}${reason()}`, 'warn');
       }
       renderHeaderAndConsole();
       renderNodesAndInspector();
@@ -446,13 +451,13 @@ export function handleWireEvent(ev) {
 
     case 'pass_ball':
       appendRelayDivider(ev.fromName, ev.toIds, ev.hop);
-      pushTelemetry(`HOP #${ev.hop}: ${ev.fromName} → ${ev.toIds.map((i) => `@${i}`).join(', ')}`, 'pass');
+      pushTelemetry(() => `HOP #${ev.hop}: ${ev.fromName} → ${ev.toIds.map((i) => `@${i}`).join(', ')}`, 'pass');
       break;
 
     case 'ping_pong_warning':
       state.pingPongHit = true;
-      pushTelemetry(`乒乓护栏触发：与 ${ev.warning.pairedWithName} 连续交锋 ${ev.warning.streak} 轮`, 'warn');
-      toast(`乒乓护栏：已注入收敛提醒（第 ${ev.warning.streak} 轮）`);
+      pushTelemetry(() => `${t('乒乓护栏触发：与')} ${ev.warning.pairedWithName} ${t('连续交锋')} ${ev.warning.streak} ${t('轮')}`, 'warn');
+      toast(`${t('乒乓护栏：已注入收敛提醒（第')} ${ev.warning.streak} ${t('轮）')}`);
       renderContextRibbon();
       break;
 
@@ -463,7 +468,7 @@ export function handleWireEvent(ev) {
         renderContextRibbon();
       }
       appendPhaseBanner(ev.detail, ev.phase);
-      pushTelemetry(ev.detail, 'phase');
+      pushTelemetry(() => phaseDetail(ev.detail), 'phase');
       break;
 
     case 'workflow_progress':
@@ -511,15 +516,15 @@ export function handleWireEvent(ev) {
       if (!hasPersistedVoteCard) {
         appendVoteCard(ev.result);
       }
-      pushTelemetry(`投票完成：${ev.result.question}`, 'phase');
+      pushTelemetry(() => `${t('投票完成：')}${ev.result.question}`, 'phase');
       break;
     }
 
     case 'verify_result': {
-      const r = ev.report;
+      const { name, verifierId, ok, summary } = ev.report;
       pushTelemetry(
-        `${r.ok ? '验证通过' : '验证失败'}：${r.name} (${r.summary})`,
-        r.ok ? 'phase' : 'warn',
+        () => `${ok ? t('验证通过') : t('验证失败')}：${verifierName({name, verifierId})} (${verificationSummary(summary)})`,
+        ok ? 'phase' : 'warn',
       );
       break;
     }
@@ -542,7 +547,7 @@ export function handleWireEvent(ev) {
       });
       markVerifyCardsStale(ev.messageIds || [], ev.reason);
       if (ev.reason) {
-        pushTelemetry(`先前验证证据已标记过时：${ev.reason}`, 'warn');
+        pushTelemetry(() => `${t('先前验证证据已标记过时：')}${systemText(ev.reason)}`, 'warn');
       }
       break;
     }
@@ -552,13 +557,29 @@ export function handleWireEvent(ev) {
       state.decisionLedger = ev.ledger || null;
       renderDecisionLedger();
       if (ev.ledger) {
-        pushTelemetry(`决策账本已更新（共识 ${ev.ledger.consensus?.length || 0} / 分歧 ${ev.ledger.disagreements?.length || 0}）`);
+        const consensus = ev.ledger.consensus?.length || 0;
+        const disagreements = ev.ledger.disagreements?.length || 0;
+        pushTelemetry(() => `${t('决策账本已更新（共识')} ${consensus} ${t('/ 分歧')} ${disagreements}）`);
       }
+      break;
+
+    case 'context_health':
+      state.contextHealth = ev.health || null;
+      renderContextTray();
       break;
 
     case 'session_compacted':
       state.compaction = ev.compaction || null;
-      pushTelemetry(`里程碑压缩完成（覆盖至 #${String(ev.compaction?.upToSeq || 0).padStart(3, '0')}）`, 'phase');
+      if (ev.preservedBindings) {
+        const nextNative = { ...(state.nativeSessions || {}) };
+        for (const id of ev.resetAgentIds || []) delete nextNative[id];
+        state.nativeSessions = nextNative;
+      } else {
+        state.nativeSessions = {};
+      }
+      renderContextTray();
+      if (state.activePopover === 'members') renderMembersPopover();
+      pushTelemetry(() => `${t('里程碑压缩完成（覆盖至 #')}${String(ev.compaction?.upToSeq || 0).padStart(3, '0')}）`, 'phase');
       renderContextRibbon();
       break;
 
@@ -574,9 +595,9 @@ export function handleWireEvent(ev) {
       if (typeof ev.seq === 'number') {
         markInboxDeliveredOnCard([ev.seq], ev.agentName, deliveryState);
       }
-      const modeHint = ev.hookSupported ? '等待步间投递' : '当前使用收尾接力，等待本轮结束后接力';
-      toast(`已向 ${ev.agentName} 投递纸条（${modeHint}）`);
-      pushTelemetry(`步间信箱 → ${ev.agentName} (${ev.fromName}): ${ev.preview} [${modeHint}]`, 'pass');
+      const modeHint = () => ev.hookSupported ? t('等待步间投递') : t('当前使用收尾接力，等待本轮结束后接力');
+      toast(`${t('已向')} ${ev.agentName} ${t('投递纸条（')}${modeHint()}）`);
+      pushTelemetry(() => `${t('步间信箱 →')} ${ev.agentName} (${ev.fromName}): ${ev.preview} [${modeHint()}]`, 'pass');
       break;
     }
 
@@ -589,26 +610,26 @@ export function handleWireEvent(ev) {
         scheduleLiveBayRender();
       }
       markInboxDeliveredOnCard(ev.seqs || [], ev.agentName, ev.deliveryState || 'hook_emitted');
-      toast(`${ev.agentName} Hook 已转交新消息`);
-      pushTelemetry(`${ev.agentName} Hook 已转交 ${count} 条消息（待回合确认完成）`, 'phase');
+      toast(`${ev.agentName} ${t('Hook 已转交新消息')}`);
+      pushTelemetry(() => `${ev.agentName} ${t('Hook 已转交')} ${count} ${t('条消息（待回合确认完成）')}`, 'phase');
       break;
     }
 
     case 'inbox_status': {
-      const stateLabel = ev.deliveryState === 'delivery_unknown' ? '投递结果不明，请核对后决定是否补发' :
+      const stateLabel = () => ev.deliveryState === 'delivery_unknown' ? t('投递结果不明，请核对后决定是否补发') :
         ev.deliveryState === 'followup_started'
-          ? '正在接力处理未读消息'
+          ? t('正在接力处理未读消息')
           : ev.deliveryState === 'turn_completed'
-            ? '对应回合已完成'
+            ? t('对应回合已完成')
             : ev.deliveryState;
       markInboxDeliveredOnCard(ev.seqs || [], ev.agentName, ev.deliveryState);
-      pushTelemetry(`${ev.agentName}: ${stateLabel}`, 'phase');
+      pushTelemetry(() => `${ev.agentName}: ${stateLabel()}`, 'phase');
       break;
     }
 
     case 'notice':
-      toast(ev.text, ev.level === 'error' ? 'error' : 'info');
-      pushTelemetry(ev.text, ev.level === 'error' || ev.level === 'warn' ? 'warn' : '');
+      toast(systemText(ev.text), ev.level === 'error' ? 'error' : 'info');
+      pushTelemetry(() => systemText(ev.text), ev.level === 'error' || ev.level === 'warn' ? 'warn' : '');
       break;
   }
 }
@@ -652,7 +673,7 @@ export function connectSse() {
       handleWireEvent(ev);
     } catch (error) {
       console.error('Failed to process room event', error);
-      toast('讨论室更新失败，请刷新页面重试', 'error');
+      toast(t('讨论室更新失败，请刷新页面重试'), 'error');
     }
   };
 }

@@ -1,3 +1,4 @@
+import { systemText, fileCount, isEnglish, t } from './i18n.js';
 import { bindRemote, localView, refreshRemote, renderIncoming, renderRemoteHeader, resetRemote } from './git-remote.js';
 import { apiFetch, copyToClipboard, el, escapeAttr, getActiveWorkspaceLabel, scopeKey, state, toast } from './state.js';
 import {
@@ -76,31 +77,32 @@ export async function reportGitPresence(visible) {
 export function renderGitTopbarButton() {
   if (!el.btnToggleGit || !el.gitBranchName || !el.gitBranchCount) return;
   const btn = el.btnToggleGit;
+  btn.setAttribute('aria-label', t('Git 审查与本地提交'));
   btn.classList.remove('is-conflict', 'is-unavailable');
   el.gitBranchCount.classList.add('hidden');
 
   if (!state.git.supported) {
     el.gitBranchName.textContent = 'Git';
     btn.classList.add('is-unavailable');
-    btn.title = '当前服务不支持 Git 审查能力';
+    btn.title = t('当前服务不支持 Git 审查能力');
     return;
   }
 
   const s = localView(state.git.status);
   if (!s) {
     el.gitBranchName.textContent = 'Git';
-    btn.title = 'Git 审查与本地提交 (/git)';
+    btn.title = t('Git 审查与本地提交 (/git)');
     return;
   }
 
   if (s.availability !== 'ready') {
     el.gitBranchName.textContent = 'Git';
     btn.classList.add('is-unavailable');
-    btn.title = s.reason || '当前目录不可用 Git';
+    btn.title = t(s.reason || '当前目录不可用 Git');
     return;
   }
 
-  const branchLabel = s.detached ? '游离 HEAD' : s.branch || 'HEAD';
+  const branchLabel = s.detached ? t('游离 HEAD') : s.branch || 'HEAD';
   const syncBits = [];
   if (typeof s.ahead === 'number' && s.ahead > 0) syncBits.push(`↑${s.ahead}`);
   if (typeof s.behind === 'number' && s.behind > 0) syncBits.push(`↓${s.behind}`);
@@ -108,16 +110,18 @@ export function renderGitTopbarButton() {
   const fullBranch = syncBits.length > 0 ? `${branchLabel} ${syncBits.join('')}` : branchLabel;
 
   el.gitBranchName.textContent = fullBranch;
-  btn.title = `分支：${fullBranch}（点击打开 Git 审查面板）`;
-  btn.title += ' · 本地变更 ' + s.counts.uniqueFiles + ' 个文件';
-  btn.setAttribute('aria-label', 'Git 分支 ' + fullBranch + ' · 本地变更 ' + s.counts.uniqueFiles + ' 个文件');
+  const summary = isEnglish()
+    ? `Local changes: ${fileCount(s.counts.uniqueFiles)}`
+    : `本地变更 ${fileCount(s.counts.uniqueFiles)}`;
+  btn.title = (isEnglish() ? `Branch: ${fullBranch} (open Git review)` : `分支：${fullBranch}（点击打开 Git 审查面板）`) + ' · ' + summary;
+  btn.setAttribute('aria-label', `${t('Git 分支')} ${fullBranch} · ${summary}`);
 
   if (s.counts?.conflicted > 0 || s.operation) {
     btn.classList.add('is-conflict');
-    el.gitBranchCount.textContent = '· 冲突';
+    el.gitBranchCount.textContent = t('· 冲突');
     el.gitBranchCount.classList.remove('hidden');
   } else if (s.counts?.uniqueFiles > 0) {
-    el.gitBranchCount.textContent = `· 本地 ${s.counts.uniqueFiles}`;
+    el.gitBranchCount.textContent = `· ${t('本地')} ${s.counts.uniqueFiles}`;
     el.gitBranchCount.classList.remove('hidden');
   }
 }
@@ -161,7 +165,7 @@ export async function fetchGitStatus(force = false, { forceRemote = false, super
         return activeStatusPromise && activeStatusPromise !== run ? activeStatusPromise : null;
       }
       if (!res || typeof res !== 'object' || typeof res.availability !== 'string') {
-        throw new Error('服务返回的 Git 状态格式无效');
+        throw new Error(t('服务返回的 Git 状态格式无效'));
       }
       state.git.status = res;
       void refreshRemote(forceRemote);
@@ -172,7 +176,7 @@ export async function fetchGitStatus(force = false, { forceRemote = false, super
       if (err.name === 'AbortError' || seq !== statusSeq) {
         return activeStatusPromise && activeStatusPromise !== run ? activeStatusPromise : null;
       }
-      state.git.error = err.message || '读取 Git 状态失败';
+      state.git.error = err.message || t('读取 Git 状态失败');
       return null;
     } finally {
       if (seq === statusSeq) {
@@ -218,7 +222,7 @@ async function runBatchStage(action, { fileIds = null, all = false, openCommitAf
   const status = state.git.status;
   if (!status || status.availability !== 'ready' || !status.revision || state.git.busyOp) return;
   if (!status.permissions?.canWrite) {
-    toast(status.permissions?.writeDisabledReason || '当前仅支持只读审查', 'error');
+    toast(systemText(status.permissions?.writeDisabledReason) || t('当前仅支持只读审查'), 'error');
     return;
   }
 
@@ -249,11 +253,11 @@ async function runBatchStage(action, { fileIds = null, all = false, openCommitAf
     const skipped = Array.isArray(res?.skippedPaths) ? res.skippedPaths.length : 0;
     const count = typeof res?.affectedCount === 'number' ? res.affectedCount : 0;
     if (!openCommitAfter) {
-      const verb = action === 'stage' ? '已暂存' : '已取消暂存';
-      const skipText = skipped > 0 ? `（已跳过 ${skipped} 个受保护/受限项）` : '';
-      toast(`${verb} ${count} 个文件${skipText}`);
+      const verb = action === 'stage' ? t('已暂存') : t('已取消暂存');
+      const skipText = skipped > 0 ? `${t('（已跳过')} ${skipped} ${t('个受保护/受限项）')}` : '';
+      toast(`${verb} ${count} ${t('个文件')}${skipText}`);
     } else if (skipped > 0) {
-      toast(`已跳过 ${skipped} 个受保护/受限路径，请核对本次提交文件`);
+      toast(`${t('已跳过')} ${skipped} ${t('个受保护/受限路径，请核对本次提交文件')}`);
     }
     state.git.busyOp = false;
     renderGitPanel();
@@ -268,14 +272,14 @@ async function runBatchStage(action, { fileIds = null, all = false, openCommitAf
         // ignore
       }
       await fetchGitStatus(true);
-      state.git.staleNotice = err.message || 'Git 操作结果未明，已刷新仓库状态，请核对。';
+      state.git.staleNotice = err.message || t('Git 操作结果未明，已刷新仓库状态，请核对。');
       toast(state.git.staleNotice, 'error');
     } else {
       if (err.status === 409) {
         state.git.staleNotice = err.message;
         await fetchGitStatus(true);
       }
-      toast(err.message || '更新暂存区失败', 'error');
+      toast(err.message || t('更新暂存区失败'), 'error');
     }
   } finally {
     state.git.busyOp = false;
@@ -301,13 +305,13 @@ function buildFileRow(f, onClick, quickAction = null) {
   const delHtml = typeof f.deletions === 'number' ? `<span class="git-del">−${f.deletions}</span>` : '';
   const fallbackStat = !addHtml && !delHtml ? '<span class="git-muted">—</span>' : '';
   const subParts = [];
-  if (f.missingObject) subParts.push('快照缺失，仅显示记录值');
-  else if (f.estimated) subParts.push('行数为估算值');
+  if (f.missingObject) subParts.push(t('快照缺失，仅显示记录值'));
+  else if (f.estimated) subParts.push(t('行数为估算值'));
   if (f.oldPath) subParts.push(`${f.oldPath} → ${f.path}`);
-  else subParts.push(dir || '项目根目录');
-  if (f.protected) subParts.push('受保护');
-  else if (f.isSubmodule) subParts.push('子模块');
-  else if (f.isSymlink) subParts.push('符号链接');
+  else subParts.push(dir || t('项目根目录'));
+  if (f.protected) subParts.push(t('受保护'));
+  else if (f.isSubmodule) subParts.push(t('子模块'));
+  else if (f.isSymlink) subParts.push(t('符号链接'));
 
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -364,9 +368,9 @@ function renderRepoTab(s) {
 
   if (!state.git.supported) {
     hidePush();
-    appendNote(el.gitBannerArea, '当前连接的后端服务尚未启用 Git 审查接口（如刚更新源码，请重启 Web 服务后刷新）。', 'warn');
-    el.gitFootHint.textContent = '仅本轮对话快照仍可从时间线消息查看。';
-    el.btnGitPrimary.textContent = '刷新重试';
+    appendNote(el.gitBannerArea, t('当前连接的后端服务尚未启用 Git 审查接口（如刚更新源码，请重启 Web 服务后刷新）。'), 'warn');
+    el.gitFootHint.textContent = t('仅本轮对话快照仍可从时间线消息查看。');
+    el.btnGitPrimary.textContent = t('刷新重试');
     el.btnGitPrimary.disabled = false;
     el.btnGitPrimary.onclick = () => window.location.reload();
     return;
@@ -374,9 +378,9 @@ function renderRepoTab(s) {
 
   if (state.removedWorkspace) {
     hidePush();
-    appendNote(el.gitBannerArea, `工作区「${state.removedWorkspace.name}」已从列表移除，已停止仓库读取与写入。`, 'warn');
-    el.gitFootHint.textContent = '请先返回启动项目或选择其他工作区。';
-    el.btnGitPrimary.textContent = '不可操作';
+    appendNote(el.gitBannerArea, `${t('工作区「')}${state.removedWorkspace.name}${t('」已从列表移除，已停止仓库读取与写入。')}`, 'warn');
+    el.gitFootHint.textContent = t('请先返回启动项目或选择其他工作区。');
+    el.btnGitPrimary.textContent = t('不可操作');
     el.btnGitPrimary.disabled = true;
     el.btnGitPrimary.onclick = null;
     return;
@@ -384,9 +388,9 @@ function renderRepoTab(s) {
 
   if (state.workspaceAvailability && state.workspaceAvailability !== 'ready') {
     hidePush();
-    appendNote(el.gitBannerArea, state.workspaceAvailabilityReason || '工作区目录不可访问，Git 操作已停用。', 'err');
-    el.gitFootHint.textContent = '请在页面上方重新检测目录或返回启动项目。';
-    el.btnGitPrimary.textContent = '不可操作';
+    appendNote(el.gitBannerArea, t(state.workspaceAvailabilityReason) || t('工作区目录不可访问，Git 操作已停用。'), 'err');
+    el.gitFootHint.textContent = t('请在页面上方重新检测目录或返回启动项目。');
+    el.btnGitPrimary.textContent = t('不可操作');
     el.btnGitPrimary.disabled = true;
     el.btnGitPrimary.onclick = null;
     return;
@@ -398,11 +402,11 @@ function renderRepoTab(s) {
       hidePush();
       appendNote(
         el.gitBannerArea,
-        `${wt.unavailableReason || state.executionUnavailableReason || '独立工作树已清理或不可访问'}（分支 ${wt.branch}；讨论历史与快照仍可查看，主工作区未受影响）。`,
+        `${t(wt.unavailableReason) || t(state.executionUnavailableReason) || t('独立工作树已清理或不可访问')}${t('（分支')} ${wt.branch}${t('；讨论历史与快照仍可查看，主工作区未受影响）。')}`,
         'warn',
       );
-      el.gitFootHint.textContent = '已停止对该工作树的 Git 读取与写入。';
-      el.btnGitPrimary.textContent = '不可操作';
+      el.gitFootHint.textContent = t('已停止对该工作树的 Git 读取与写入。');
+      el.btnGitPrimary.textContent = t('不可操作');
       el.btnGitPrimary.disabled = true;
       el.btnGitPrimary.onclick = null;
       return;
@@ -411,12 +415,12 @@ function renderRepoTab(s) {
     wtCard.className = 'git-wt-card';
     wtCard.innerHTML = `
       <div class="git-wt-info">
-        <strong>独立工作树</strong>
-        <span>${escapeAttr(wt.branch)} · 基于 ${escapeAttr(wt.baseBranch || 'HEAD')}</span>
+        <strong>${t('独立工作树')}</strong>
+        <span>${escapeAttr(wt.branch)} ${t('· 基于')} ${escapeAttr(wt.baseBranch || 'HEAD')}</span>
       </div>
       ${state.worktreesEnabled ? `<div class="git-wt-actions">
-        <button type="button" class="btn-util-act" id="btn-wt-merge">合入主分支</button>
-        <button type="button" class="btn-util-act" id="btn-wt-remove">清理工作树</button>
+        <button type="button" class="btn-util-act" id="btn-wt-merge">${t('合入主分支')}</button>
+        <button type="button" class="btn-util-act" id="btn-wt-remove">${t('清理工作树')}</button>
       </div>` : ''}
     `;
     wtCard.querySelector('#btn-wt-merge')?.addEventListener('click', () => void openMergeWorktreeDialog(wt));
@@ -434,19 +438,19 @@ function renderRepoTab(s) {
     const ok = state.git.lastPushSuccess;
     const box = appendNote(
       el.gitBannerArea,
-      `已推送至 ${ok.remote}/${ok.remoteBranch} · ${ok.pushedCount} 个提交 @ ${String(ok.headOid || '').slice(0, 7)}`,
+      `${t('已推送至')} ${ok.remote}/${ok.remoteBranch} · ${ok.pushedCount} ${t('个提交 @')} ${String(ok.headOid || '').slice(0, 7)}`,
     );
     const acts = document.createElement('div');
     acts.className = 'git-note-actions';
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'mini-link';
-    copyBtn.textContent = `复制 SHA (${String(ok.headOid || '').slice(0, 7)})`;
-    copyBtn.addEventListener('click', () => void copyToClipboard(ok.headOid, `已复制提交 SHA：${ok.headOid}`));
+    copyBtn.textContent = `${t('复制 SHA')} (${String(ok.headOid || '').slice(0, 7)})`;
+    copyBtn.addEventListener('click', () => void copyToClipboard(ok.headOid, `${t('已复制提交 SHA：')}${ok.headOid}`));
     const dismissBtn = document.createElement('button');
     dismissBtn.type = 'button';
     dismissBtn.className = 'mini-link';
-    dismissBtn.textContent = '收起';
+    dismissBtn.textContent = t('收起');
     dismissBtn.addEventListener('click', () => {
       state.git.lastPushSuccess = null;
       renderGitPanel();
@@ -460,8 +464,8 @@ function renderRepoTab(s) {
     const box = appendNote(
       el.gitBannerArea,
       ok.treeMismatch
-        ? `仓库已变化，需核对实际提交 (${ok.oid.slice(0, 7)})。${(ok.warnings || []).join(' ')}`
-        : `本地提交完成 · ${ok.branch} @ ${ok.oid.slice(0, 7)}${ok.warnings?.length ? ` · ${ok.warnings.join(' ')}` : ''}`,
+        ? `${t('仓库已变化，需核对实际提交 (')}${ok.oid.slice(0, 7)})。${(ok.warnings || []).map(t).join(' ')}`
+        : `${t('本地提交完成 ·')} ${ok.branch} @ ${ok.oid.slice(0, 7)}${ok.warnings?.length ? ` · ${ok.warnings.map(t).join(' ')}` : ''}`,
       ok.treeMismatch ? 'warn' : '',
     );
     const acts = document.createElement('div');
@@ -470,19 +474,19 @@ function renderRepoTab(s) {
       const pushNowBtn = document.createElement('button');
       pushNowBtn.type = 'button';
       pushNowBtn.className = 'mini-link';
-      pushNowBtn.textContent = pushInfo.checkTarget ? '核对推送' : pushInfo.canPublish ? '推送新分支' : `立即推送 ↑${pushInfo.ahead}`;
+      pushNowBtn.textContent = pushInfo.checkTarget ? t('核对推送') : pushInfo.canPublish ? t('推送新分支') : `${t('立即推送')} ↑${pushInfo.ahead}`;
       pushNowBtn.addEventListener('click', () => void openPushReviewDialog(false));
       acts.appendChild(pushNowBtn);
     }
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'mini-link';
-    copyBtn.textContent = `复制 SHA (${ok.oid.slice(0, 7)})`;
-    copyBtn.addEventListener('click', () => void copyToClipboard(ok.oid, `已复制提交 SHA：${ok.oid}`));
+    copyBtn.textContent = `${t('复制 SHA')} (${ok.oid.slice(0, 7)})`;
+    copyBtn.addEventListener('click', () => void copyToClipboard(ok.oid, `${t('已复制提交 SHA：')}${ok.oid}`));
     const dismissBtn = document.createElement('button');
     dismissBtn.type = 'button';
     dismissBtn.className = 'mini-link';
-    dismissBtn.textContent = '收起';
+    dismissBtn.textContent = t('收起');
     dismissBtn.addEventListener('click', () => {
       state.git.lastCommitSuccess = null;
       renderGitPanel();
@@ -497,15 +501,15 @@ function renderRepoTab(s) {
 
   const peerWriters = (state.concurrency?.activeWriters || []).filter((w) => w.sessionId !== state.sessionId);
   if (peerWriters.length > 0) {
-    const names = peerWriters.map((w) => `${w.sessionTitle || '其他讨论室'} (${w.agentName})`).join('、');
-    appendNote(el.gitBannerArea, `当前目录另有并行可写任务（${names}），下方展示共享目录实时变更。`, 'warn');
+    const names = peerWriters.map((w) => `${w.sessionTitle || t('其他讨论室')} (${w.agentName})`).join('、');
+    appendNote(el.gitBannerArea, `${t('当前目录另有并行可写任务（')}${names}${t('），下方展示共享目录实时变更。')}`, 'warn');
   }
 
   if (!s) {
     hidePush();
-    appendNote(el.gitBannerArea, state.git.loading ? '正在检测 Git 仓库状态…' : '尚未加载仓库状态，点击下方刷新。');
-    el.gitFootHint.textContent = '加载仓库状态后可审查文件差异。';
-    el.btnGitPrimary.textContent = state.git.loading ? '检测中…' : '刷新并重试';
+    appendNote(el.gitBannerArea, state.git.loading ? t('正在检测 Git 仓库状态…') : t('尚未加载仓库状态，点击下方刷新。'));
+    el.gitFootHint.textContent = t('加载仓库状态后可审查文件差异。');
+    el.btnGitPrimary.textContent = state.git.loading ? t('检测中…') : t('刷新并重试');
     el.btnGitPrimary.disabled = state.git.loading;
     el.btnGitPrimary.onclick = () => void fetchGitStatus(true);
     return;
@@ -513,9 +517,9 @@ function renderRepoTab(s) {
 
   if (s.availability !== 'ready') {
     hidePush();
-    appendNote(el.gitBannerArea, s.reason || '当前目录不支持 Git 操作。', 'warn');
-    el.gitFootHint.textContent = '非仓库状态下仍可使用讨论室与「本轮快照」检查点。';
-    el.btnGitPrimary.textContent = '刷新并重试';
+    appendNote(el.gitBannerArea, t(s.reason || '当前目录不支持 Git 操作。'), 'warn');
+    el.gitFootHint.textContent = t('非仓库状态下仍可使用讨论室与「本轮快照」检查点。');
+    el.btnGitPrimary.textContent = t('刷新并重试');
     el.btnGitPrimary.disabled = false;
     el.btnGitPrimary.onclick = () => void fetchGitStatus(true);
     return;
@@ -525,34 +529,34 @@ function renderRepoTab(s) {
     appendNote(
       el.gitBannerArea,
       s.operation
-        ? `仓库正处于 ${s.operation} 过程中，请先在外部完成后刷新状态。`
-        : `检测到 ${s.counts.conflicted} 个冲突文件，请先在编辑器解决冲突后刷新。`,
+        ? `${t('仓库正处于')} ${s.operation} ${t('过程中，请先在外部完成后刷新状态。')}`
+        : `${t('检测到')} ${s.counts.conflicted} ${t('个冲突文件，请先在编辑器解决冲突后刷新。')}`,
       'err',
     );
   } else if (s.counts.protectedStaged > 0) {
     appendNote(
       el.gitBannerArea,
-      `暂存区包含受保护路径（${s.protectedStagedPaths.join('、')}），请先在外部取消其暂存再提交。`,
+      `${t('暂存区包含受保护路径（')}${s.protectedStagedPaths.join('、')}${t('），请先在外部取消其暂存再提交。')}`,
       'err',
     );
   } else if (!s.permissions?.canWrite && s.permissions?.writeDisabledReason) {
-    appendNote(el.gitBannerArea, s.permissions.writeDisabledReason, 'warn');
+    appendNote(el.gitBannerArea, systemText(s.permissions.writeDisabledReason), 'warn');
   }
 
   if (s.truncated) {
-    appendNote(el.gitBannerArea, '变更条目超过 2,000 项安全上限，仅展示前段清单且已禁止提交。', 'err');
+    appendNote(el.gitBannerArea, t('变更条目超过 2,000 项安全上限，仅展示前段清单且已禁止提交。'), 'err');
   }
 
   const canWrite = Boolean(s.permissions?.canWrite);
   if (s.files.length) {
-    const labels = { modified:'修改', added:'新增', deleted:'删除', untracked:'未跟踪', renamed:'重命名',
-      copied:'复制', conflicted:'冲突', typechange:'类型变更' };
+    const labels = { modified:t('修改'), added:t('新增'), deleted:t('删除'), untracked:t('未跟踪'), renamed:t('重命名'),
+      copied:t('复制'), conflicted:t('冲突'), typechange:t('类型变更') };
     const unique = new Map(s.files.map(f => [f.path, f.kind]));
     const counts = {};
     for (const kind of unique.values()) counts[kind] = (counts[kind] || 0) + 1;
     const summary = document.createElement('div');
     summary.className = 'git-local-summary';
-    summary.textContent = Object.entries(labels).filter(([k])=>counts[k]).map(([k,v])=>v+' '+counts[k]).join('   ·   ');
+    summary.textContent = Object.entries(labels).filter(([k])=>counts[k]).map(([k, v]) => `${v} ${counts[k]}`).join('   ·   ');
     el.gitFilesList.append(summary);
   }
   const stagedFiles = s.files.filter((f) => f.layer === 'staged');
@@ -564,17 +568,17 @@ function renderRepoTab(s) {
     const head = document.createElement('div');
     head.className = 'git-section-head';
     const title = document.createElement('h3');
-    title.textContent = '已暂存';
+    title.textContent = t('已暂存');
     const meta = document.createElement('div');
     meta.className = 'git-section-meta';
     const countSpan = document.createElement('span');
-    countSpan.textContent = `${stagedFiles.length} 个文件`;
+    countSpan.textContent = fileCount(stagedFiles.length);
     meta.appendChild(countSpan);
     if (canWrite && eligibleStaged.length > 0) {
       const unstageAllBtn = document.createElement('button');
       unstageAllBtn.type = 'button';
       unstageAllBtn.className = 'mini-link';
-      unstageAllBtn.textContent = '全部取消';
+      unstageAllBtn.textContent = t('全部取消');
       unstageAllBtn.disabled = state.git.busyOp;
       unstageAllBtn.addEventListener('click', () => void runBatchStage('unstage', { all: true }));
       meta.appendChild(unstageAllBtn);
@@ -586,7 +590,7 @@ function renderRepoTab(s) {
         canWrite && isEligibleForQuickStage(f)
           ? {
               symbol: '−',
-              title: `取消暂存 ${f.path}`,
+              title: `${t('取消暂存')} ${f.path}`,
               disabled: state.git.busyOp,
               onClick: () => void runBatchStage('unstage', { fileIds: [f.fileId] }),
             }
@@ -599,17 +603,17 @@ function renderRepoTab(s) {
     const head = document.createElement('div');
     head.className = 'git-section-head';
     const title = document.createElement('h3');
-    title.textContent = '未暂存与新文件';
+    title.textContent = t('未暂存与新文件');
     const meta = document.createElement('div');
     meta.className = 'git-section-meta';
     const countSpan = document.createElement('span');
-    countSpan.textContent = `${unstagedFiles.length} 个文件`;
+    countSpan.textContent = fileCount(unstagedFiles.length);
     meta.appendChild(countSpan);
     if (canWrite && eligibleUnstaged.length > 0) {
       const stageAllBtn = document.createElement('button');
       stageAllBtn.type = 'button';
       stageAllBtn.className = 'mini-link';
-      stageAllBtn.textContent = '全部暂存';
+      stageAllBtn.textContent = t('全部暂存');
       stageAllBtn.disabled = state.git.busyOp;
       stageAllBtn.addEventListener('click', () => void runBatchStage('stage', { all: true }));
       meta.appendChild(stageAllBtn);
@@ -621,7 +625,7 @@ function renderRepoTab(s) {
         canWrite && isEligibleForQuickStage(f)
           ? {
               symbol: '+',
-              title: `暂存 ${f.path}`,
+              title: `${t('暂存')} ${f.path}`,
               disabled: state.git.busyOp,
               onClick: () => void runBatchStage('stage', { fileIds: [f.fileId] }),
             }
@@ -631,7 +635,7 @@ function renderRepoTab(s) {
   }
 
   if (s.files.length === 0) {
-    appendNote(el.gitFilesList, '工作区干净，当前没有待审查或待提交的改动。');
+    appendNote(el.gitFilesList, t('工作区干净，当前没有待审查或待提交的改动。'));
   }
 
   // Push button state (always visible alongside Commit in ready repo state)
@@ -639,92 +643,92 @@ function renderRepoTab(s) {
     pushBtn.hidden = false;
     pushBtn.classList.remove('is-emphasized');
     if (pushInfo.behind > 0) {
-      pushBtn.textContent = `需拉取 ↓${pushInfo.behind}`;
+      pushBtn.textContent = `${t('需拉取')} ↓${pushInfo.behind}`;
       pushBtn.disabled = true;
-      pushBtn.title = `本地落后远端 ${pushInfo.behind} 个提交，请先查看远端更新`;
+      pushBtn.title = isEnglish() ? `Behind by ${pushInfo.behind}. Review remote changes first.` : `本地落后远端 ${pushInfo.behind} 个提交，请先查看远端更新`;
       pushBtn.onclick = null;
     } else if (!pushInfo.hasRemote) {
-      pushBtn.textContent = '推送';
+      pushBtn.textContent = t('推送');
       pushBtn.disabled = true;
-      pushBtn.title = '当前仓库尚未配置远端 (git remote)';
+      pushBtn.title = t('当前仓库尚未配置远端 (git remote)');
       pushBtn.onclick = null;
     } else if (!canWrite || s.counts.conflicted > 0 || s.operation || state.git.staleNotice) {
-      pushBtn.textContent = pushInfo.ahead > 0 ? `推送 ↑${pushInfo.ahead}` : '推送';
+      pushBtn.textContent = pushInfo.ahead > 0 ? `${t('推送')} ↑${pushInfo.ahead}` : t('推送');
       pushBtn.disabled = true;
-      pushBtn.title = state.git.staleNotice || s.permissions?.writeDisabledReason || '当前不可推送';
+      pushBtn.title = state.git.staleNotice || systemText(s.permissions?.writeDisabledReason) || t('当前不可推送');
       pushBtn.onclick = null;
     } else if (state.git.busyOp) {
-      pushBtn.textContent = '推送';
+      pushBtn.textContent = t('推送');
       pushBtn.disabled = true;
     } else if (pushInfo.canPush) {
-      pushBtn.textContent = pushInfo.checkTarget ? '核对推送' : pushInfo.canPublish ? '推送分支' : `推送 ↑${pushInfo.ahead}`;
+      pushBtn.textContent = pushInfo.checkTarget ? t('核对推送') : pushInfo.canPublish ? t('推送分支') : `${t('推送')} ↑${pushInfo.ahead}`;
       pushBtn.disabled = state.git.busyOp;
-      pushBtn.title = pushInfo.checkTarget ? '检查目标分支后核对提交' : pushInfo.canPublish
-        ? `推送当前分支到 ${state.git.pushRemote} 并建立追踪`
-        : `推送 ${pushInfo.ahead} 个本地提交到 ${s.upstream}`;
+      pushBtn.title = pushInfo.checkTarget ? t('检查目标分支后核对提交') : pushInfo.canPublish
+        ? isEnglish() ? `Push to ${state.git.pushRemote} and set upstream` : `推送当前分支到 ${state.git.pushRemote} 并建立追踪`
+        : isEnglish() ? `Push to ${s.upstream} (${pushInfo.ahead} commits)` : `推送 ${pushInfo.ahead} 个本地提交到 ${s.upstream}`;
       if (s.files.length === 0) {
         pushBtn.classList.add('is-emphasized');
       }
       pushBtn.onclick = () => void openPushReviewDialog(false);
     } else {
-      pushBtn.textContent = '已同步';
+      pushBtn.textContent = t('已同步');
       pushBtn.disabled = true;
-      pushBtn.title = s.upstream ? `当前分支已与 ${s.upstream} 同步` : '当前没有待推送的提交';
+      pushBtn.title = s.upstream ? (isEnglish() ? `Up to date with ${s.upstream}` : `当前分支已与 ${s.upstream} 同步`) : t('当前没有待推送的提交');
       pushBtn.onclick = null;
     }
   }
 
   // Primary footer CTA: Commit & status actions
   if (state.git.staleNotice) {
-    el.gitFootHint.textContent = '仓库状态可能已变化，请先刷新并重新核对。';
-    el.btnGitPrimary.textContent = '刷新并核对';
+    el.gitFootHint.textContent = t('仓库状态可能已变化，请先刷新并重新核对。');
+    el.btnGitPrimary.textContent = t('刷新并核对');
     el.btnGitPrimary.disabled = false;
-    el.btnGitPrimary.title = '刷新仓库状态';
+    el.btnGitPrimary.title = t('刷新仓库状态');
     el.btnGitPrimary.onclick = () => void fetchGitStatus(true);
   } else if (s.counts.conflicted > 0 || s.operation) {
     const firstConflict = s.files.find((f) => f.conflicted);
-    el.gitFootHint.textContent = '存在冲突或进行中的 Git 操作，已禁止页面写入。';
-    el.btnGitPrimary.textContent = firstConflict ? '查看冲突项' : '暂不可提交';
+    el.gitFootHint.textContent = t('存在冲突或进行中的 Git 操作，已禁止页面写入。');
+    el.btnGitPrimary.textContent = firstConflict ? t('查看冲突项') : t('暂不可提交');
     el.btnGitPrimary.disabled = !firstConflict;
     el.btnGitPrimary.title = el.gitFootHint.textContent;
     el.btnGitPrimary.onclick = firstConflict ? () => void openRepoFileDiff(firstConflict) : null;
   } else if (!canWrite) {
-    el.gitFootHint.textContent = s.permissions?.writeDisabledReason || '当前仅开放只读审查与引用。';
-    el.btnGitPrimary.textContent = '提交';
+    el.gitFootHint.textContent = systemText(s.permissions?.writeDisabledReason) || t('当前仅开放只读审查与引用。');
+    el.btnGitPrimary.textContent = t('提交');
     el.btnGitPrimary.disabled = true;
     el.btnGitPrimary.title = el.gitFootHint.textContent;
     el.btnGitPrimary.onclick = null;
   } else if (s.counts.staged > 0) {
-    el.gitFootHint.textContent = '提交将包含整个共享暂存区的全部已暂存文件。';
-    el.btnGitPrimary.textContent = `核对提交 · ${s.counts.staged} 个文件`;
+    el.gitFootHint.textContent = t('提交将包含整个共享暂存区的全部已暂存文件。');
+    el.btnGitPrimary.textContent = `${t('核对提交')} · ${fileCount(s.counts.staged)}`;
     el.btnGitPrimary.disabled = state.git.busyOp || s.counts.protectedStaged > 0;
-    el.btnGitPrimary.title = '打开提交核对窗口';
+    el.btnGitPrimary.title = t('打开提交核对窗口');
     el.btnGitPrimary.onclick = () => void openCommitReviewDialog();
   } else if (eligibleUnstaged.length > 0) {
-    el.gitFootHint.textContent = '可点文件右侧 + 逐个暂存，或直接暂存全部并核对提交。';
-    el.btnGitPrimary.textContent = `暂存并提交 · ${eligibleUnstaged.length}`;
+    el.gitFootHint.textContent = t('可点文件右侧 + 逐个暂存，或直接暂存全部并核对提交。');
+    el.btnGitPrimary.textContent = `${t('暂存并提交 ·')} ${eligibleUnstaged.length}`;
     el.btnGitPrimary.disabled = state.git.busyOp;
-    el.btnGitPrimary.title = '暂存所有可安全提交的文件并打开提交核对窗口';
+    el.btnGitPrimary.title = t('暂存所有可安全提交的文件并打开提交核对窗口');
     el.btnGitPrimary.onclick = () => void runBatchStage('stage', { all: true, openCommitAfter: true });
   } else if (unstagedFiles.length > 0) {
-    el.gitFootHint.textContent = '当前变更均为受保护或受限路径，仅支持查看差异。';
-    el.btnGitPrimary.textContent = '查看改动';
+    el.gitFootHint.textContent = t('当前变更均为受保护或受限路径，仅支持查看差异。');
+    el.btnGitPrimary.textContent = t('查看改动');
     el.btnGitPrimary.disabled = false;
-    el.btnGitPrimary.title = '查看首个文件差异';
+    el.btnGitPrimary.title = t('查看首个文件差异');
     el.btnGitPrimary.onclick = () => void openRepoFileDiff(unstagedFiles[0]);
   } else if (pushInfo.canPush) {
-    el.gitFootHint.textContent = pushInfo.checkTarget ? '推送前将单独核对目标分支。' : pushInfo.canPublish
-      ? `本地分支 ${s.branch || 'HEAD'} 尚未推送到远端，点击右侧「推送分支」发布。`
-      : `本地领先 ${s.upstream} 共 ${pushInfo.ahead} 个提交，点击右侧推送。`;
-    el.btnGitPrimary.textContent = '工作区干净';
+    el.gitFootHint.textContent = pushInfo.checkTarget ? t('推送前将单独核对目标分支。') : pushInfo.canPublish
+      ? isEnglish() ? `Publish ${s.branch || 'HEAD'} with Push branch.` : `${t('本地分支')} ${s.branch || 'HEAD'} 尚未推送到远端，点击右侧「推送分支」发布。`
+      : isEnglish() ? `Ahead of ${s.upstream} by ${pushInfo.ahead}. Ready to push.` : `本地领先 ${s.upstream} 共 ${pushInfo.ahead} 个提交，点击右侧推送。`;
+    el.btnGitPrimary.textContent = t('工作区干净');
     el.btnGitPrimary.disabled = true;
-    el.btnGitPrimary.title = '当前没有待提交的文件改动';
+    el.btnGitPrimary.title = t('当前没有待提交的文件改动');
     el.btnGitPrimary.onclick = null;
   } else {
-    el.gitFootHint.textContent = `本地分支 ${s.branch || 'HEAD'}${s.upstream ? ` · 跟踪 ${s.upstream}` : ' · 未配置远端'}`;
-    el.btnGitPrimary.textContent = '工作区干净';
+    el.gitFootHint.textContent = `${t('本地分支')} ${s.branch || 'HEAD'}${s.upstream ? ` · ${t('跟踪')} ${s.upstream}` : ' · ' + t('未配置远端')}`;
+    el.btnGitPrimary.textContent = t('工作区干净');
     el.btnGitPrimary.disabled = true;
-    el.btnGitPrimary.title = '当前没有待提交的文件改动';
+    el.btnGitPrimary.title = t('当前没有待提交的文件改动');
     el.btnGitPrimary.onclick = null;
   }
 }
@@ -740,9 +744,9 @@ function renderTurnTab() {
   }
   const snap = state.git.turnSnapshot;
   if (!snap) {
-    appendNote(el.gitBannerArea, '从任意带文件改动的智能体回复点击「本轮改动」，可在此查看当时快照。');
-    el.gitFootHint.textContent = '历史快照仅供审查参考。';
-    el.btnGitPrimary.textContent = '查看当前仓库';
+    appendNote(el.gitBannerArea, t('从任意带文件改动的智能体回复点击「本轮改动」，可在此查看当时快照。'));
+    el.gitFootHint.textContent = t('历史快照仅供审查参考。');
+    el.btnGitPrimary.textContent = t('查看当前仓库');
     el.btnGitPrimary.disabled = false;
     el.btnGitPrimary.onclick = () => {
       state.git.tab = 'repo';
@@ -754,21 +758,21 @@ function renderTurnTab() {
   const timeText = snap.timestamp ? new Date(snap.timestamp).toLocaleTimeString('zh-CN', { hour12: false }) : '';
   appendNote(
     el.gitBannerArea,
-    `${snap.senderName || '成员'} · #${String(snap.seq || '').padStart(3, '0')}${timeText ? ` (${timeText})` : ''} 的执行快照。文件之后可能已被其他回合或编辑器继续修改。`,
+    `${snap.senderName || t('成员')} · #${String(snap.seq || '').padStart(3, '0')}${timeText ? ` (${timeText})` : ''}${t(' 的执行快照。文件之后可能已被其他回合或编辑器继续修改。')}`,
   );
 
   if (snap.loading) {
-    appendNote(el.gitFilesList, '正在读取回合检查点差异…');
+    appendNote(el.gitFilesList, t('正在读取回合检查点差异…'));
   } else if (snap.error) {
     appendNote(el.gitFilesList, snap.error, 'warn');
   } else {
     const files = snap.report?.files || [];
     if (files.length === 0) {
-      appendNote(el.gitFilesList, '该回合快照没有可展示的文件差异记录（可能被裁剪或未产生文本改动）。');
+      appendNote(el.gitFilesList, t('该回合快照没有可展示的文件差异记录（可能被裁剪或未产生文本改动）。'));
     } else {
       const head = document.createElement('div');
       head.className = 'git-section-head';
-      head.innerHTML = `<h3>本轮涉及</h3><span>${files.length} 个文件</span>`;
+      head.innerHTML = `<h3>${t('本轮涉及')}</h3><span>${fileCount(files.length)}</span>`;
       el.gitFilesList.appendChild(head);
       for (const f of files) {
         const entryLike = {
@@ -786,8 +790,8 @@ function renderTurnTab() {
     }
   }
 
-  el.gitFootHint.textContent = '历史快照只读展示；提交版本请切换回「本地变更」核对暂存区。';
-  el.btnGitPrimary.textContent = '↩ 回滚此回合修改';
+  el.gitFootHint.textContent = t('历史快照只读展示；提交版本请切换回「本地变更」核对暂存区。');
+  el.btnGitPrimary.textContent = t('↩ 回滚此回合修改');
   el.btnGitPrimary.disabled = Boolean(state.isBusy || state.git.busyOp);
   el.btnGitPrimary.onclick = () => void hooks.triggerCheckpointRollback(snap.turnId);
 }
@@ -798,25 +802,25 @@ export function renderGitPanel() {
 
   const s = localView(state.git.status);
   if (!state.git.supported) {
-    el.gitRailBranchName.textContent = '当前服务不支持 Git';
+    el.gitRailBranchName.textContent = t('当前服务不支持 Git');
     el.gitRailUpstream.textContent = '';
   } else if (!s) {
-    el.gitRailBranchName.textContent = state.git.loading ? '检测中…' : '未加载';
+    el.gitRailBranchName.textContent = state.git.loading ? t('检测中…') : t('未加载');
     el.gitRailUpstream.textContent = '';
   } else if (s.availability !== 'ready') {
-    el.gitRailBranchName.textContent = s.availability === 'not-repo' ? '非 Git 仓库' : '不可用';
+    el.gitRailBranchName.textContent = s.availability === 'not-repo' ? t('非 Git 仓库') : t('不可用');
     el.gitRailUpstream.textContent = '';
   } else {
-    el.gitRailBranchName.textContent = s.detached ? '游离 HEAD' : s.branch || 'HEAD';
+    el.gitRailBranchName.textContent = s.detached ? t('游离 HEAD') : s.branch || 'HEAD';
     el.gitRailUpstream.textContent = s.upstream
-      ? '跟踪 ' + s.upstream
+      ? t('跟踪') + ' ' + s.upstream
       : Array.isArray(s.remotes) && s.remotes.length > 0
-        ? `远端 ${s.remotes.includes('origin') ? 'origin' : s.remotes[0]} · 未追踪`
-        : '未配置远端';
+        ? `${t('远端')} ${s.remotes.includes('origin') ? 'origin' : s.remotes[0]} · ${t('未追踪')}`
+        : t('未配置远端');
   }
-  const cwdShort = getActiveWorkspaceLabel('工作区');
+  const cwdShort = getActiveWorkspaceLabel(t('工作区'));
   el.gitRailUpstream.title = s?.upstream || '';
-  el.gitRailScope.textContent = `${cwdShort} · 本项目内所有讨论室共享`;
+  el.gitRailScope.textContent = `${cwdShort} · ${t('本项目内所有讨论室共享')}`;
   if (state.cwd) el.gitRailScope.title = state.cwd;
 
   renderRemoteHeader(s);
@@ -882,7 +886,7 @@ export async function openTurnSnapshot(meta) {
     state.git.turnSnapshot = {
       ...state.git.turnSnapshot,
       loading: false,
-      error: err.message || '读取回合检查点差异失败',
+      error: err.message || t('读取回合检查点差异失败'),
     };
   }
   renderGitPanel();

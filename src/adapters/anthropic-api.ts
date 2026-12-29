@@ -90,6 +90,12 @@ export class AnthropicApiAdapter implements AgentAdapter {
 
     let inputTokens = 0;
     let outputTokens = 0;
+    let cachedInputTokens: number | undefined, cacheCreationTokens: number | undefined;
+    const snapshot = (partial: boolean): TokenUsage | undefined => {
+      const totalTokens = inputTokens + outputTokens + (cachedInputTokens ?? 0) + (cacheCreationTokens ?? 0);
+      return totalTokens ? { inputTokens, outputTokens, cachedInputTokens, cacheCreationTokens, totalTokens,
+        cacheAccounting: 'separate', quality: partial ? 'partial' : 'reported' } : undefined;
+    };
 
     const thinking = anthropicThinkingTokens(req.agent.reasoningEffort);
     const messages: Array<{ role: 'user' | 'assistant'; content: string }> =
@@ -151,6 +157,8 @@ export class AnthropicApiAdapter implements AgentAdapter {
             const msg = e.message as Record<string, unknown> | undefined;
             const u = msg?.usage as Record<string, unknown> | undefined;
             if (typeof u?.input_tokens === 'number') inputTokens += u.input_tokens;
+            if (typeof u?.cache_read_input_tokens === 'number') cachedInputTokens = u.cache_read_input_tokens;
+            if (typeof u?.cache_creation_input_tokens === 'number') cacheCreationTokens = u.cache_creation_input_tokens;
           } else if (e.type === 'message_delta') {
             const u = e.usage as Record<string, unknown> | undefined;
             if (typeof u?.output_tokens === 'number') outputTokens = u.output_tokens;
@@ -194,10 +202,7 @@ export class AnthropicApiAdapter implements AgentAdapter {
         if (done) break;
       }
 
-      const usage: TokenUsage | undefined =
-        inputTokens > 0 || outputTokens > 0
-          ? { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens }
-          : undefined;
+      const usage = snapshot(req.signal.aborted || timeout.timedOut);
       if (timeout.timedOut) {
         yield { type: 'error', message: formatAdapterTimeoutError(`${this.kind} (${model})`, req.timeoutMs) };
         yield { type: 'done', usage, command: 'POST', args: [endpoint, `model=${model}`], exitCode: null };
@@ -212,10 +217,7 @@ export class AnthropicApiAdapter implements AgentAdapter {
         exitCode: 0,
       };
     } catch (err) {
-      const usage: TokenUsage | undefined =
-        inputTokens > 0 || outputTokens > 0
-          ? { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens }
-          : undefined;
+      const usage = snapshot(true);
       if (timeout.timedOut) {
         yield { type: 'error', message: formatAdapterTimeoutError(`${this.kind} (${model})`, req.timeoutMs) };
       } else if (!req.signal.aborted) {

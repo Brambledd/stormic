@@ -1,3 +1,4 @@
+import { isEnglish, systemText, t } from './i18n.js';
 import { resolveAgentVisual, SWATCH_COLORS } from './visuals.js';
 
 export { SWATCH_COLORS };
@@ -48,10 +49,10 @@ export function renderCodexSpeed(container, model, tier = 'auto', save) {
   container.classList.add('codex-speed');
   container.innerHTML = `
     <div class="codex-speed-row">
-      <button type="button" role="switch" aria-label="Fast 快速模式">
-        Fast 快速模式 <span class="fast-track" aria-hidden="true"></span>
+      <button type="button" role="switch" aria-label="${t('Fast 快速模式')}">
+        ${t('Fast 快速模式')} <span class="fast-track" aria-hidden="true"></span>
       </button>
-      <button type="button" class="mini-link">跟随 Codex</button>
+      <button type="button" class="mini-link">${t('跟随 Codex')}</button>
     </div>
     <div class="codex-speed-note"></div>`;
   const toggle = container.querySelector('[role="switch"]');
@@ -60,16 +61,16 @@ export function renderCodexSpeed(container, model, tier = 'auto', save) {
   note.id = container.id + '-note';
   toggle.setAttribute('aria-describedby', note.id);
   toggle.disabled = !supported;
-  note.textContent = legacy ? '重启 Stormic 服务后可切换快速模式。'
-    : !supported ? '此模型不支持快速模式。'
-    : 'Fast 会增加用量。切换后下轮新开线程，保留讨论室历史。';
+  note.textContent = legacy ? t('重启 Stormic 服务后可切换快速模式。')
+    : !supported ? t('此模型不支持快速模式。')
+    : t('Fast 会增加用量。切换后下轮新开线程，保留讨论室历史。');
 
   function show(value) {
     container.dataset.tier = value;
     toggle.setAttribute('aria-checked', String(value === 'fast'));
     reset.hidden = !supported;
     reset.disabled = value === 'auto';
-    reset.textContent = value === 'auto' ? '跟随 Codex' : '恢复跟随 Codex';
+    reset.textContent = value === 'auto' ? t('跟随 Codex') : t('恢复跟随 Codex');
   }
   async function change(next) {
     if (container.hasAttribute('aria-busy')) return;
@@ -148,6 +149,7 @@ export const state = {
   tokenBreakdown: [],
   tokenPopoverOpen: false,
   nativeSessions: {},
+  contextHealth: null,
   presets: [],
   config: null,
   roomMemberIds: null,
@@ -435,6 +437,35 @@ export function getNodeColor(id, fallbackMeta = null) {
   return resolveAgentVisual(id, fallbackMeta).color;
 }
 
+// Keep configured check names and command lines verbatim.
+export function verifierName(check) {
+  const source = check.source ?? state.verifiers.find(v => v.id === (check.verifierId ?? check.id))?.source;
+  return source === 'config' ? check.name : t(check.name);
+}
+
+export function phaseDetail(detail) {
+  if (!isEnglish()) return detail;
+  const [phase, excluded] = detail.split('不支持只读隔离，已排除：');
+  const suffix = excluded ? ' · Excluded (no read-only isolation): ' + excluded : '';
+  const mode = phase.includes('，只读并发') ? ', parallel read-only' : '';
+  return phase
+    .replace(/^前置证据锚定：正在运行验证器「(.+)」\((.*)\)$/, (_, name, command) => {
+      const check = state.verifiers.find(v => v.name === name && v.command === command);
+      return 'Gathering evidence: running ' + (check ? verifierName(check) : name) + ' (' + command + ')';
+    })
+    .replace(/^阶段 1\/3：(.+) 独立盲发思考（(严格隔离，禁止旁路|允许旁路协作)(?:，只读并发)?）$/,
+      (_, members, policy) => 'Stage 1/3: Independent responses from ' + members + ' (' +
+        (policy === '允许旁路协作' ? 'side discussions allowed' : 'strict isolation') + mode + ')')
+    .replace(/^阶段 2\/3（第 (\d+\/\d+) 轮( · 严格反虚假共识)?(?:，只读并发)?）：各方互看观点并展开交叉质询$/,
+      (_, round, strict) => 'Stage 2/3: Cross-examination (round ' + round + (strict ? ', strict consensus checks' : '') + mode + ')')
+    .replace(/^阶段 3\/3：由 (.+) 扇入综合（保留分歧，输出结论与待拍板项）$/, 'Stage 3/3: $1 summarizes disagreements, conclusions and open decisions')
+    .replace(/^独立投票中（(.+?)(?:，只读并发)?）$/, 'Independent voting ($1' + mode + ')') + suffix;
+}
+
+export function verificationSummary(summary) {
+  return (summary || '').replace(/^(通过|超时|已中止|检查项未通过|失败)(?= \()/, t);
+}
+
 export function formatTime(ts) {
   try {
     return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
@@ -516,8 +547,17 @@ export async function copyToClipboard(text, successMsg) {
     if (successMsg) toast(successMsg);
     return true;
   } catch {
-    toast('复制失败，请检查浏览器剪贴板权限', 'error');
+    toast(t('复制失败，请检查浏览器剪贴板权限'), 'error');
     return false;
+  }
+}
+
+const logLabels = new WeakMap();
+
+export function refreshTelemetry() {
+  for (const item of el.telemetryLog?.children ?? []) {
+    const render = logLabels.get(item);
+    if (render) item.textContent = render();
   }
 }
 
@@ -527,7 +567,10 @@ export function pushTelemetry(text, kind = '') {
   if (!el.telemetryLog) return;
   const item = document.createElement('div');
   item.className = `log-item ${kind}`;
-  item.textContent = `[${formatTime(Date.now())}] ${text}`;
+  const stamp = formatTime(Date.now());
+  const render = () => `[${stamp}] ${typeof text === 'function' ? text() : text}`;
+  logLabels.set(item, render);
+  item.textContent = render();
   el.telemetryLog.prepend(item);
   while (el.telemetryLog.children.length > 60) {
     el.telemetryLog.lastElementChild?.remove();
@@ -553,7 +596,7 @@ export function viewParams(sessionId = state.sessionId, workspaceId = state.work
 export async function apiFetch(url, options = {}) {
   // Static modules can update before an already-running server restarts.
   if (!state.backgroundSessions && state.isBusy && url.startsWith('/api/sessions/') && options.method === 'POST') {
-    throw new Error('当前服务仍使用旧版会话机制，切换会中止任务。请等任务完成后重启 Web 服务。');
+    throw new Error(t('当前服务仍使用旧版会话机制，切换会中止任务。请等任务完成后重启 Web 服务。'));
   }
   const extraHeaders = options.headers || {};
   const headers = {
@@ -577,7 +620,7 @@ export async function apiFetch(url, options = {}) {
     try {
       const data = await res.json();
       payload = data;
-      if (data.error) errMsg = data.error;
+      if (data.error) errMsg = systemText(data.error);
     } catch {
       // ignore
     }
@@ -598,7 +641,7 @@ export function formatTokenCount(n) {
   return String(num);
 }
 
-export function getActiveWorkspaceLabel(fallback = '工作区') {
+export function getActiveWorkspaceLabel(fallback = t('工作区')) {
   const ws = (state.workspaces || []).find((w) => w.id === state.workspaceId);
   if (ws?.displayPath) return ws.displayPath;
   if (ws?.name) return ws.name;
@@ -622,7 +665,7 @@ export function confirmImpact(title, body, action) {
     dialog.onclose = () => {
       dialog.onclose = null;
       if (scope !== scopeKey() || epoch !== state.epoch) {
-        toast('讨论室已变化，操作已取消');
+        toast(t('讨论室已变化，操作已取消'));
         return resolve(false);
       }
       resolve(dialog.returnValue === 'accept');
@@ -630,6 +673,59 @@ export function confirmImpact(title, body, action) {
     dialog.showModal();
     document.getElementById('impact-body').scrollTop = 0;
   });
+}
+
+// Isolated compaction calls neither measure nor reset a member's live window.
+export function roomContextPressure() {
+  const latest = state.messages.findLast(m =>
+    m.role === 'agent' && !m.meta?.compactionOutput && m.meta?.diagnostics?.promptSummary);
+  const health = state.contextHealth;
+  if (health && health.history) {
+    const agents = Array.isArray(health.agents) ? health.agents : [];
+    let maxRatio = 0;
+    let maxSample = null;
+    let maxGapCount = 0;
+    for (const a of agents) {
+      if (typeof a.usageRatio === 'number' && a.usageRatio > maxRatio) {
+        maxRatio = a.usageRatio;
+        maxSample = a.windowTokens > 0 ? { usedTokens: a.usedTokens, windowTokens: a.windowTokens } : null;
+      }
+      if (typeof a.gapCount === 'number' && a.gapCount > maxGapCount) {
+        maxGapCount = a.gapCount;
+      }
+    }
+    const dropped = health.history.projectedDropped || 0;
+    return {
+      health,
+      latest,
+      sample: maxSample,
+      ratio: maxRatio,
+      dropped,
+      maxGapCount,
+      unfinished: health.history.unfinishedDraft || null,
+      maintenanceRunning: Boolean(health.history.maintenanceRunning),
+      attentionReason: health.attentionReason || null,
+      needsAttention: Boolean(health.needsAttention),
+    };
+  }
+  const marker = state.messages.findLast(m => m.phase === 'session:compaction');
+  const boundary = Math.max(state.compaction?.coverage?.committedSeq || state.compaction?.upToSeq || 0, marker?.seq || 0);
+  const summary = latest && latest.seq > boundary ? latest.meta.diagnostics.promptSummary : null;
+  const sample = summary?.windowSample;
+  const ratio = sample?.windowTokens > 0 ? sample.usedTokens / sample.windowTokens : 0;
+  const dropped = summary?.droppedMessages || 0;
+  return {
+    health: null,
+    latest,
+    sample,
+    ratio,
+    dropped,
+    maxGapCount: 0,
+    unfinished: null,
+    maintenanceRunning: false,
+    attentionReason: ratio >= 0.78 ? 'window' : dropped >= 8 ? 'history' : null,
+    needsAttention: ratio >= 0.78 || dropped >= 8,
+  };
 }
 
 export function getRoomAgents() {
@@ -676,6 +772,39 @@ export async function resetAgentNativeContext(agentId, displayName = agentId) {
     delete next[agentId];
     state.nativeSessions = next;
   }
-  toast(`已重置「${displayName}」原生上下文，下轮将开启新线程`);
+  if (res?.state?.contextHealth) {
+    state.contextHealth = res.state.contextHealth;
+  }
+  toast(`${t('已重置「')}${displayName}${t('」原生上下文，下轮将开启新线程')}`);
+  return res;
+}
+
+export async function queueAgentHandoff(agentId, displayName = agentId, pending = true) {
+  const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/handoff`, {
+    method: 'POST',
+    body: JSON.stringify({ pending }),
+  });
+  if (res?.state?.contextHealth) {
+    state.contextHealth = res.state.contextHealth;
+  }
+  if (res?.state?.nativeSessions) {
+    state.nativeSessions = res.state.nativeSessions;
+  }
+  toast(
+    pending
+      ? (isEnglish() ? `Queued structured handoff for ${displayName} on next turn` : `已预约「${displayName}」下轮结构化交接`)
+      : (isEnglish() ? `Canceled queued handoff for ${displayName}` : `已取消「${displayName}」的交接预约`),
+  );
+  return res;
+}
+
+export async function cancelContextMaintenance() {
+  const res = await apiFetch('/api/context/maintenance/cancel', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (res?.state?.contextHealth) {
+    state.contextHealth = res.state.contextHealth;
+  }
   return res;
 }

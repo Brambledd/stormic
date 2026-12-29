@@ -82,7 +82,7 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
 
   await runBrowser({ shotsDir, cwd: dirA, registry: registryDir, folder: dirB, timeout: 15000, agents }, async ({ url, context, page, errors }) => {
     await page.goto(url);
-    await page.locator('#btn-workspaces').waitFor();
+    await page.locator('#btn-settings').waitFor();
     await page.locator('#btn-toggle-git').waitFor();
     await page.locator('#git-branch-name').getByText('master').waitFor();
 
@@ -102,16 +102,74 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
       });
       assert.ok(fits, 'New room and session search text need horizontal and vertical clearance');
       const footer = await page.locator('.rail-footer').evaluate(node => {
-        const tools = [...node.querySelectorAll('.rail-tools button')].map(b => b.getBoundingClientRect());
+        const buttons = [...node.querySelectorAll('button')];
+        const tools = buttons.map(b => b.getBoundingClientRect());
         return {
+          ids: buttons.map(b => b.id),
           height: node.getBoundingClientRect().height,
-          sameRow: tools.length === 3 && tools.every(b => b.top === tools[0].top && b.height >= 40),
+          sameRow: tools.every(b => b.top === tools[0].top && b.height >= 40),
           fits: node.scrollWidth <= node.clientWidth && !node.querySelector('.rail-folder'),
         };
       });
+      assert.deepEqual(footer.ids, ['btn-settings', 'btn-quotas']);
       assert.ok(footer.sameRow && footer.fits && footer.height <= 70, 'Rail footer should fit in one row');
     };
     await verifyRail();
+
+    // Preferences should never reload a live room or rewrite a user's draft.
+    const settings = page.locator('#settings-dialog');
+    const choose = (name, value) => settings.locator('input[name="' + name + '"][value="' + value + '"]').check();
+    const draft = '发送 · Settings · 简体中文';
+    await page.locator('#msg-input').fill(draft);
+    await page.locator('#btn-settings').click();
+    assert.equal(await settings.locator('#settings-general').innerText(), '通用设置');
+    await choose('language', 'en');
+    await choose('theme', 'dark');
+    assert.equal(await settings.locator('#settings-title').innerText(), 'Settings');
+    assert.equal(await page.locator('#btn-new-session span').textContent(), 'New room');
+    // Only settings launchers provide a path back. Returning restores the launcher focus.
+    for (const id of ['btn-workspaces', 'btn-workflows', 'btn-manage-agents']) {
+      const launcher = settings.locator('#' + id);
+      await launcher.click();
+      const back = page.getByRole('button', { name: 'Back to settings', exact: true });
+      await back.waitFor();
+      if (id === 'btn-workflows') await page.locator('#wf-name').fill('Unsaved flow');
+      if (id === 'btn-manage-agents') {
+        await page.locator('.studio-node-row').first().click();
+        await page.locator('#f-role').fill('Unsaved role');
+        page.once('dialog', d => d.dismiss());
+        await back.click();
+        assert.equal(await settings.isVisible(), false);
+        assert.equal(await page.locator('#f-role').inputValue(), 'Unsaved role');
+        page.once('dialog', d => d.accept());
+      }
+      await back.click();
+      await settings.waitFor();
+      assert.equal(await launcher.evaluate(node => document.activeElement === node), true);
+    }
+    await settings.locator('#btn-workflows').click();
+    await page.locator('#workflow-dialog').waitFor();
+    assert.equal(await page.locator('#wf-name').inputValue(), 'Unsaved flow');
+    await page.locator('#wf-close').click();
+    assert.equal(await settings.isVisible(), false);
+    await page.locator('#btn-env-pill').click();
+    await page.locator('#ws-dialog').waitFor();
+    assert.equal(await page.locator('#ws-dialog .settings-back').isVisible(), false);
+    await page.locator('#btn-ws-dialog-close').click();
+    await page.locator('#btn-settings').click();
+    assert.equal(await page.locator('#msg-input').inputValue(), draft);
+    await page.keyboard.press('Escape');
+    await settings.waitFor({state: 'hidden'});
+    await page.locator('#msg-input').fill('');
+    await page.reload();
+    await page.locator('#git-branch-name').getByText('master').waitFor();
+    assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+    assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), 'dark');
+    await page.locator('#btn-settings').click();
+    await choose('language', 'zh-CN');
+    await choose('theme', 'light');
+    assert.equal(await settings.locator('#settings-title').innerText(), '设置');
+    await settings.locator('#settings-close').click();
     if (await page.locator('#btn-toggle-right[aria-expanded="false"]').count()) await page.locator('#btn-toggle-right').click();
     await page.locator('[aria-controls="panel-memory"]').click();
     await page.locator('#btn-edit-memory').click();
@@ -123,8 +181,9 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
     await page.locator('#vote-option-input').fill('尚未添加');
 
     // 1. Switching and adding share the workspace panel in the rail.
-    assert.deepEqual(await page.locator('.rail-tools button').evaluateAll(nodes =>
-      nodes.map(n => n.id)), ['btn-workspaces', 'btn-workflows', 'btn-manage-agents']);
+    assert.deepEqual(await page.locator('.settings-nav button').evaluateAll(nodes =>
+      nodes.map(n => n.id)), ['settings-general', 'btn-workspaces', 'btn-workflows', 'btn-manage-agents']);
+    await page.locator('#btn-settings').click();
     await page.locator('#btn-workspaces').click();
     await page.locator('#ws-dialog .ws-choice[aria-current="true"]').waitFor();
     await page.locator('#btn-add-workspace').click();
@@ -168,6 +227,7 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
     await page.locator('#msg-input').press('Escape');
     // 2. Composer draft isolation across workspaces
     await page.locator('#msg-input').fill('Alpha draft should stay in alpha');
+    await page.locator('#btn-settings').click();
     await page.locator('#btn-workspaces').click();
     await page.locator('.ws-choice[aria-current="true"]').filter({ hasText: 'alpha' }).waitFor();
     await page.locator('.ws-choice').filter({ hasText: 'beta' }).click();
@@ -408,11 +468,12 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
       assert.equal(topbarOverflow, false, `Topbar overflowed at ${width}px`);
       assert.equal(topbarNoCollision, true, `Topbar overlapped at ${width}px`);
       await verifyRail();
+      await page.locator('#btn-settings').click();
       await page.locator('#btn-workspaces').click();
       assert.ok(await page.locator('#ws-dialog-body').evaluate(n => n.scrollWidth <= n.clientWidth));
       await page.keyboard.press('Escape');
       await page.locator('#ws-dialog').waitFor({ state: 'hidden' });
-      assert.ok(await page.locator('#btn-workspaces:focus').count());
+      assert.ok(await page.locator('#btn-settings:focus').count());
       const available = await page.locator('#btn-session-title').evaluate((title) =>
         title.clientWidth >= parseFloat(getComputedStyle(title).fontSize) * 4 + 8);
       assert.ok(available, `No space for 新讨论室 at ${width}px`);

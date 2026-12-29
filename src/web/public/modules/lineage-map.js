@@ -1,3 +1,5 @@
+import { t as uiText } from './i18n.js';
+import { t, isEnglish } from './i18n.js';
 import {
   apiFetch,
   escapeAttr,
@@ -107,34 +109,36 @@ export function updateLineageTopbarBadge() {
 }
 
 function ensureModal() {
-  if (modal) return modal;
+  if (modal?.lang === document.documentElement.lang) return modal;
+  modal?.remove();
   modal = document.createElement('div');
+  modal.lang = document.documentElement.lang;
   modal.id = 'lineage-map-modal';
   modal.className = 'lineage-backdrop hidden';
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('aria-label', '会话分叉管理地图');
+  modal.setAttribute('aria-label', t('会话分叉管理地图'));
   modal.innerHTML = `
     <div class="lineage-shell">
       <header class="lineage-head">
         <div class="lineage-head-left">
           <div class="lineage-title-row">
             <svg class="icon" aria-hidden="true"><use href="#i-lineage"/></svg>
-            <h2>会话分叉地图</h2>
-            <span class="lineage-subtitle" id="lineage-subtitle">加载中…</span>
+            <h2>${t('会话分叉地图')}</h2>
+            <span class="lineage-subtitle" id="lineage-subtitle">${t('加载中…')}</span>
           </div>
-          <p class="lineage-hint">单击分支提问，勾选或按 Ctrl / ⌘ 点击可多选，最多 4 个来源。只带入分叉后的增量。</p>
+          <p class="lineage-hint">${t('单击分支提问，勾选或按 Ctrl / ⌘ 点击可多选，最多 4 个来源。只带入分叉后的增量。')}</p>
         </div>
         <div class="lineage-head-actions">
-          <div class="lineage-zoom-group" role="group" aria-label="画布缩放">
-            <button type="button" class="lineage-tool-btn" data-lmap="zoom-out" title="缩小">−</button>
+          <div class="lineage-zoom-group" role="group" aria-label="${t('画布缩放')}">
+            <button type="button" class="lineage-tool-btn" data-lmap="zoom-out" title="${t('缩小')}">−</button>
             <span class="lineage-zoom-val" id="lineage-zoom-val">100%</span>
-            <button type="button" class="lineage-tool-btn" data-lmap="zoom-in" title="放大">+</button>
+            <button type="button" class="lineage-tool-btn" data-lmap="zoom-in" title="${t('放大')}">+</button>
           </div>
-          <button type="button" class="lineage-tool-btn" data-lmap="fit" title="适配整棵树">适配全树</button>
-          <button type="button" class="lineage-tool-btn" data-lmap="center" title="居中定位当前会话">定位当前</button>
-          <button type="button" class="lineage-tool-btn" data-lmap="refresh" title="刷新分叉地图">刷新</button>
-          <button type="button" class="lineage-close-btn" data-lmap="close" aria-label="关闭分叉地图" title="关闭 (Esc)">
+          <button type="button" class="lineage-tool-btn" data-lmap="fit" title="${t('适配整棵树')}">${t('适配全树')}</button>
+          <button type="button" class="lineage-tool-btn" data-lmap="center" title="${t('居中定位当前会话')}">${t('定位当前')}</button>
+          <button type="button" class="lineage-tool-btn" data-lmap="refresh" title="${t('刷新分叉地图')}">${t('刷新')}</button>
+          <button type="button" class="lineage-close-btn" data-lmap="close" aria-label="${t('关闭分叉地图')}" title="${t('关闭 (Esc)')}">
             <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
           </button>
         </div>
@@ -146,9 +150,9 @@ function ensureModal() {
           <div class="lineage-nodes" id="lineage-nodes"></div>
         </div>
         <div class="lineage-legend">
-          <span class="lineage-legend-item"><i class="leg-solid"></i>分叉血缘</span>
-          <span class="lineage-legend-item"><i class="leg-dashed"></i>跨分支参考</span>
-          <span class="lineage-legend-item"><i class="leg-current"></i>当前会话</span>
+          <span class="lineage-legend-item"><i class="leg-solid"></i>${t('分叉血缘')}</span>
+          <span class="lineage-legend-item"><i class="leg-dashed"></i>${t('跨分支参考')}</span>
+          <span class="lineage-legend-item"><i class="leg-current"></i>${t('当前会话')}</span>
         </div>
       </div>
 
@@ -449,29 +453,29 @@ function renderGraph() {
     card.style.minHeight = `${NODE_H}px`;
 
     const badges = [];
-    if (node.deadEnd) badges.push('<span class="ln-badge ln-badge-missing">死胡同</span>');
+    if (node.deadEnd) badges.push(`<span class="ln-badge ln-badge-missing">${t('死胡同')}</span>`);
     if (!node.missing && !node.isCurrent)
-      badges.push(`<span data-multi title="多选分支（也可按 Ctrl / ⌘ 点击）">${selected.includes(node.id) ? '☑' : '☐'}</span>`);
-    if (node.isCurrent) badges.push('<span class="ln-badge ln-badge-cur">当前</span>');
-    if (node.missing) badges.push('<span class="ln-badge ln-badge-missing">已删除</span>');
-    else if (isRunning) badges.push('<span class="ln-badge ln-badge-run">运行中</span>');
+      badges.push(`<span data-multi title="${t('多选分支（也可按 Ctrl / ⌘ 点击）')}">${selected.includes(node.id) ? '☑' : '☐'}</span>`);
+    if (node.isCurrent) badges.push(`<span class="ln-badge ln-badge-cur">${t('当前')}</span>`);
+    if (node.missing) badges.push(`<span class="ln-badge ln-badge-missing">${t('已删除')}</span>`);
+    else if (isRunning) badges.push(`<span class="ln-badge ln-badge-run">${t('运行中')}</span>`);
     if (node.worktreeBranch) {
       badges.push(`<span class="ln-badge ln-badge-wt" title="Git Worktree">${escapeAttr(node.worktreeBranch)}</span>`);
     }
 
     const metaBits = [];
-    if (!node.missing) metaBits.push(`${node.messageCount} 条消息`);
-    if (node.forkSeq != null) metaBits.push(`分叉自 ${padSeq(node.forkSeq)}`);
-    else if (!node.missing) metaBits.push('主线起点');
+    if (!node.missing) metaBits.push(`${node.messageCount}${t(' 条消息')}`);
+    if (node.forkSeq != null) metaBits.push(`${t('分叉自')} ${padSeq(node.forkSeq)}`);
+    else if (!node.missing) metaBits.push(t('主线起点'));
     if (node.updatedAt) metaBits.push(formatCompactSessionTime(node.updatedAt));
 
     card.innerHTML = `
       <div class="ln-top">
-        <span class="ln-title" title="${escapeAttr(node.displayTitle)}">${escapeAttr(node.displayTitle)}</span>
+        <span class="ln-title" title="${escapeAttr(node.missing ? t(node.displayTitle) : node.displayTitle)}">${escapeAttr(node.missing ? t(node.displayTitle) : node.displayTitle)}</span>
         <div class="ln-badges">${badges.join('')}</div>
       </div>
       <div class="ln-meta">${escapeAttr(metaBits.join(' · '))}</div>
-      <div class="ln-preview">${escapeAttr(node.preview || '')}</div>
+      <div class="ln-preview">${escapeAttr(node.missing ? t(node.preview || '') : node.preview || '')}</div>
     `;
 
     card.addEventListener('click', (e) => {
@@ -499,7 +503,7 @@ function selectNode(nodeId, additive = false, restore = false) {
   else if (!additive) selected = [nodeId];
   else if (selected.includes(nodeId)) selected = selected.filter(id => id !== nodeId);
   else if (selected.length < 4) selected.push(nodeId);
-  else return toast('最多同时选择 4 个来源分支');
+  else return toast(uiText('最多同时选择 4 个来源分支'));
   selectedId = selected.at(-1) || (node.missing ? nodeId : lineageData.currentSessionId);
   for (const id of anchors.keys()) if (!selected.includes(id)) anchors.delete(id);
   for (const card of nodesLayer.querySelectorAll('.lineage-node')) {
@@ -533,7 +537,7 @@ async function fetchNodePreview() {
       sourceTitle: data.previews.map(p => p.sourceTitle).join('、') } };
   } catch (err) {
     if (ticket !== previewReqSeq) return;
-    previewState = { error: err.message || '加载分支增量失败' };
+    previewState = { error: err.message || uiText('加载分支增量失败') };
   }
   renderDock();
 }
@@ -542,7 +546,7 @@ function renderDock() {
   if (!dockEl || !lineageData) return;
   const node = lineageData.nodes.find((n) => n.id === selectedId);
   if (!node) {
-    dockEl.innerHTML = `<div class="lineage-dock-empty">点击画布中任意其他分支节点，即可直接输入提示词并将该分支分叉后的内容带入当前会话。</div>`;
+    dockEl.innerHTML = `<div class="lineage-dock-empty">${t('点击画布中任意其他分支节点，即可直接输入提示词并将该分支分叉后的内容带入当前会话。')}</div>`;
     return;
   }
 
@@ -550,8 +554,8 @@ function renderDock() {
     dockEl.innerHTML = `
       <div class="lineage-dock-bar">
         <div class="lineage-dock-info">
-          <strong>${escapeAttr(node.displayTitle)}</strong>
-          <span class="lineage-dock-sub">原始父会话已删除，仅保留树状血缘占位；其下仍存在的兄弟分支可互相引用。</span>
+          <strong>${escapeAttr(node.missing ? t(node.displayTitle) : node.displayTitle)}</strong>
+          <span class="lineage-dock-sub">${t('原始父会话已删除，仅保留树状血缘占位；其下仍存在的兄弟分支可互相引用。')}</span>
         </div>
       </div>`;
     return;
@@ -561,12 +565,12 @@ function renderDock() {
     dockEl.innerHTML = `
       <div class="lineage-dock-bar">
         <div class="lineage-dock-info">
-          <span class="ln-badge ln-badge-cur">当前所在会话</span>
-          <strong>${escapeAttr(node.displayTitle)}</strong>
-          <span class="lineage-dock-sub">共 ${node.messageCount} 条消息 · 点击画布中的其他分支即可发起跨分支提问</span>
+          <span class="ln-badge ln-badge-cur">${t('当前所在会话')}</span>
+          <strong>${escapeAttr(node.missing ? t(node.displayTitle) : node.displayTitle)}</strong>
+          <span class="lineage-dock-sub">${isEnglish() ? `${node.messageCount} messages · Select another branch to ask a question` : `共 ${node.messageCount} ${uiText('条消息 · 点击画布中的其他分支即可发起跨分支提问')}`}</span>
         </div>
         <div class="lineage-dock-btns">
-          ${node.messageCount > 0 ? '<button type="button" class="lineage-btn-sec" data-dock="fork-node">从当前末条分叉</button>' : ''}
+          ${node.messageCount > 0 ? `<button type="button" class="lineage-btn-sec" data-dock="fork-node">${t('从当前末条分叉')}</button>` : ''}
         </div>
       </div>`;
     dockEl.querySelector('[data-dock="fork-node"]')?.addEventListener('click', () => {
@@ -583,25 +587,33 @@ function renderDock() {
 
   let statusHtml = '';
   if (isLoading) {
-    statusHtml = '<span class="lineage-dock-sub">正在核验共同分叉点与新增内容…</span>';
+    statusHtml = `<span class="lineage-dock-sub">${t('正在核验共同分叉点与新增内容…')}</span>`;
   } else if (previewErr) {
     statusHtml = `<span class="lineage-dock-err">${escapeAttr(previewErr)}</span>`;
   } else if (preview) {
     if (preview.previews.some(p => !p.throughMessageId)) {
-      statusHtml = '<span class="lineage-dock-warn">存在无增量分支，请取消选择。</span>';
+      statusHtml = isEnglish()
+        ? `<span class="lineage-dock-sub">Deselect branches without new messages.</span>`
+        : '<span class="lineage-dock-warn">' + uiText('存在无增量分支，请取消选择。') + '</span>';
     } else if (selected.length > 1) {
-      statusHtml = `<span class="lineage-dock-sub">去重后新增 ${preview.deltaCount} 条</span>`;
+      statusHtml = isEnglish()
+        ? `<span class="lineage-dock-sub">New messages after deduplication: ${preview.deltaCount}</span>`
+        : `<span class="lineage-dock-sub">${uiText('去重后新增')} ${preview.deltaCount}${t('条')}</span>`;
     } else if (preview.deltaCount === 0) {
-      statusHtml = `<span class="lineage-dock-warn">共同分叉点 ${padSeq(preview.lcaSeq)} 之后暂无新增对话内容，无法作为跨分支参考发送。</span>`;
+      statusHtml = isEnglish()
+        ? `<span class="lineage-dock-sub">No new messages since ${padSeq(preview.lcaSeq)}.</span>`
+        : `<span class="lineage-dock-warn">${uiText('共同分叉点')} ${padSeq(preview.lcaSeq)} ${uiText('之后暂无新增对话内容，无法作为跨分支参考发送。')}</span>`;
     } else {
       const range =
         preview.fromSeq === preview.toSeq
           ? padSeq(preview.fromSeq)
           : `${padSeq(preview.fromSeq)}~${padSeq(preview.toSeq)}`;
       const runningTag = preview.sourceRunning
-        ? '<span class="ln-badge ln-badge-run">生成中 · 仅取已落盘记录</span>'
+        ? `<span class="ln-badge ln-badge-run">${isEnglish() ? 'Running · saved messages only' : uiText('生成中 · 仅取已落盘记录')}</span>`
         : '';
-      statusHtml = `<span class="lineage-dock-sub">共同分叉点 <code>${padSeq(preview.lcaSeq)}</code> · 将仅附带分叉后 <strong>${preview.deltaCount} 条</strong>（<code>${range}</code>）并发送到当前会话</span>${runningTag}`;
+      statusHtml = isEnglish()
+        ? `<span class="lineage-dock-sub">Fork ${padSeq(preview.lcaSeq)} · Include ${preview.deltaCount} messages (${range})</span>${runningTag}`
+        : `<span class="lineage-dock-sub">${uiText('共同分叉点')} <code>${padSeq(preview.lcaSeq)}</code> ${uiText('· 将仅附带分叉后')} <strong>${preview.deltaCount}${t('条')}</strong>（<code>${range}</code>${uiText('）并发送到当前会话')}</span>${runningTag}`;
     }
   }
 
@@ -618,7 +630,7 @@ function renderDock() {
   const tailHtml =
     preview?.tail?.length
       ? `<details class="lineage-tail-details">
-          <summary>查看该分支分叉后末尾 ${preview.tail.length} 条摘要</summary>
+          <summary>${isEnglish() ? `Preview the last ${preview.tail.length} messages` : `${uiText('查看该分支分叉后末尾')} ${preview.tail.length} ${uiText('条摘要')}`}</summary>
           <div class="lineage-tail-list">
             ${preview.tail
               .map(
@@ -642,15 +654,15 @@ function renderDock() {
     <div class="lineage-dock-compose">
       <div class="lineage-dock-top">
         <div class="lineage-dock-info">
-          <span class="ln-badge ln-badge-src">参考分支</span>
-          <strong>${multi ? '已选 ' + selected.length + ' 个分支' : escapeAttr(node.displayTitle)}</strong>
+          <span class="ln-badge ln-badge-src">${t('参考分支')}</span>
+          <strong>${multi ? (isEnglish() ? selected.length + ' selected' : uiText('已选 ') + selected.length + uiText(' 个分支')) : escapeAttr(node.missing ? t(node.displayTitle) : node.displayTitle)}</strong>
           ${chips}${statusHtml}
         </div>
         <div class="lineage-dock-btns">
-          ${multi ? '<button type="button" class="lineage-btn-sec" data-clear>清空选择</button>' : `
-          ${node.deadEnd || state.strictBlind || isLoading || previewErr ? '' : '<button type="button" class="lineage-btn-sec" data-dead>记为死胡同</button>'}
-          <button type="button" class="lineage-btn-sec" data-dock="switch-node">切换到该分支</button>
-          ${node.messageCount > 0 ? '<button type="button" class="lineage-btn-sec" data-dock="fork-node">由此分叉</button>' : ''}` }
+          ${multi ? `<button type="button" class="lineage-btn-sec" data-clear>${t('清空选择')}</button>` : `
+          ${node.deadEnd || state.strictBlind || isLoading || previewErr ? '' : `<button type="button" class="lineage-btn-sec" data-dead>${t('记为死胡同')}</button>`}
+          <button type="button" class="lineage-btn-sec" data-dock="switch-node">${t('切换到该分支')}</button>
+          ${node.messageCount > 0 ? `<button type="button" class="lineage-btn-sec" data-dock="fork-node">${t('由此分叉')}</button>` : ''}` }
         </div>
       </div>
       ${tailHtml}
@@ -662,12 +674,12 @@ function renderDock() {
             class="lineage-prompt-input"
             rows="2"
             data-source-id="${escapeAttr(node.id)}"
-            placeholder="输入你的提示词（直接发送到当前会话；Ctrl+Enter 发送）"
+            placeholder="${t('输入你的提示词（直接发送到当前会话；Ctrl+Enter 发送）')}"
             ${canSend ? '' : 'disabled'}
           ></textarea>
         </div>
         <button type="button" class="lineage-btn-send" id="lineage-btn-send" ${canSend ? '' : 'disabled'}>
-          ${sending ? '发送中…' : '发送到当前会话'}
+          ${sending ? t('发送中…') : t('发送到当前会话')}
         </button>
       </div>
     </div>
@@ -701,10 +713,10 @@ function renderDock() {
 
   const submit = async () => {
     if (!canSend || sending || !textarea.isConnected) return;
-    if (state.epoch !== mapEpoch || state.sessionId !== lineageData.currentSessionId) return toast('讨论室已切换，请重新打开地图');
+    if (state.epoch !== mapEpoch || state.sessionId !== lineageData.currentSessionId) return toast(uiText('讨论室已切换，请重新打开地图'));
     const text = textarea.value.trim();
     if (!text) {
-      toast('请先输入提示词', 'info');
+      toast(uiText('请先输入提示词'), 'info');
       textarea.focus();
       return;
     }
@@ -728,14 +740,14 @@ function renderDock() {
       if (ticket !== loadTicket) return;
       retry = undefined;
       if (res.branchRefTruncated) {
-        toast(`已带入「${preview.sourceTitle}」分叉后增量（按预算截断早段）并发送到当前会话`, 'info');
+        toast(`${uiText('已带入「')}${preview.sourceTitle}${uiText('」分叉后增量（按预算截断早段）并发送到当前会话')}`, 'info');
       } else {
-        toast(`已带入「${preview.sourceTitle}」分叉后 ${preview.deltaCount} 条内容并发送到当前会话`);
+        toast(`${uiText('已带入「')}${preview.sourceTitle}${uiText('」分叉后')} ${preview.deltaCount} ${uiText('条内容并发送到当前会话')}`);
       }
       closeLineageMap();
     } catch (err) {
       if (ticket !== loadTicket || !isOpen) return;
-      toast(err.message || '发送失败', 'error');
+      toast(err.message || uiText('发送失败'), 'error');
       sending = false;
       renderDock();
     } finally {
@@ -763,7 +775,7 @@ async function switchToBranch(sessionId) {
     });
     closeLineageMap();
   } catch (err) {
-    toast(err.message || '切换会话失败', 'error');
+    toast(err.message || uiText('切换会话失败'), 'error');
   }
 }
 
@@ -774,10 +786,10 @@ async function forkFromNode(node) {
       method: 'POST',
       body: JSON.stringify({ upToSeq: node.messageCount, switchTo: true }),
     });
-    toast(`已从「${node.displayTitle}」创建并切换到新分支`);
+    toast(`${uiText('已从「')}${node.displayTitle}${uiText('」创建并切换到新分支')}`);
     closeLineageMap();
   } catch (err) {
-    toast(err.message || '创建分支失败', 'error');
+    toast(err.message || uiText('创建分支失败'), 'error');
   }
 }
 
@@ -790,7 +802,7 @@ async function jumpToCrossRef(ref) {
       card.classList.add('search-focus');
       setTimeout(() => card.classList.remove('search-focus'), 1800);
     } else {
-      toast(`该引用位于当前会话 ${padSeq(ref.seq)}`, 'info');
+      toast(`${uiText('该引用位于当前会话')} ${padSeq(ref.seq)}`, 'info');
     }
     return;
   }
@@ -800,7 +812,7 @@ async function jumpToCrossRef(ref) {
 async function loadLineage({ focusSessionId = null, keepSelection = false } = {}) {
   if (!state.sessionId) return;
   if (sending) return;
-  if (subtitleEl) subtitleEl.textContent = '加载中…';
+  if (subtitleEl) subtitleEl.textContent = t('加载中…');
   dockEl.replaceChildren();
   nodesLayer.replaceChildren();
   const ticket = ++loadTicket;
@@ -815,7 +827,7 @@ async function loadLineage({ focusSessionId = null, keepSelection = false } = {}
     const realNodes = lineageData.nodes.filter((n) => !n.missing).length;
     const refCount = lineageData.crossBranchRefs?.length || 0;
     if (subtitleEl) {
-      subtitleEl.textContent = `共 ${realNodes} 个分支${refCount > 0 ? ` · ${refCount} 条跨分支参考` : ''}`;
+      subtitleEl.textContent = isEnglish() ? `${realNodes} branches · ${refCount} references` : `共 ${realNodes} ${uiText('个分支')}${refCount > 0 ? ` · ${refCount} ${uiText('条跨分支参考')}` : ''}`;
     }
     if (!keepSelection) {
       if (focusSessionId && lineageData.nodes.some((n) => n.id === focusSessionId)) {
@@ -836,14 +848,14 @@ async function loadLineage({ focusSessionId = null, keepSelection = false } = {}
     });
     selectNode(selectedId, false, keepSelection);
   } catch (err) {
-    if (subtitleEl) subtitleEl.textContent = '加载失败';
-    toast(err.message || '加载分叉地图失败', 'error');
+    if (subtitleEl) subtitleEl.textContent = t('加载失败');
+    toast(err.message || uiText('加载分叉地图失败'), 'error');
   }
 }
 
 export function openLineageMap(options = {}) {
   if (!state.sessionId) {
-    toast('请先打开一个会话', 'info');
+    toast(uiText('请先打开一个会话'), 'info');
     return;
   }
   ensureModal();

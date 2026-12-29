@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { batchLayout, packSources, planBatches, planCompaction, verifiedHistory } from '../src/core/compaction.js';
+import { batchLayout, fitCompactionText, packSources, planBatches, planCompaction, verifiedHistory } from '../src/core/compaction.js';
 import { canRecall, recallVersion, requestedRecall, trackCoverage, userRecall } from '../src/core/context-coverage.js';
 import type { Message, SessionCompaction } from '../src/core/types.js';
 
@@ -22,10 +22,51 @@ it('splits quoted sources losslessly without breaking surrogate pairs or retaini
   }
 });
 
+it('keeps short drafts intact and preserves decisions, constraints and next steps in long summaries', () => {
+  const compact = '## 已定结论与共识\n- **方案 A** #10\n\n- 保留原文 #12';
+  expect(fitCompactionText(compact, compact.length)).toBe(compact);
+  const long = [
+    '## 已定结论与共识', '- 采用方案 A #10', '- 采用方案 A #10',
+    '## 关键文件与变更', ...Array.from({ length: 90 }, (_, i) => '- 文件 ' + i),
+    '## 已排除方案与避坑约束', '- 禁止自动发布 #25',
+    '## 未决事项与下一步', '- 等待审核 #30',
+  ].join('\n');
+  const result = fitCompactionText(long, 160);
+  expect(result.length).toBeLessThanOrEqual(160);
+  expect(result.match(/方案 A/g)).toHaveLength(1);
+  expect(result).toMatch(/方案 A #10.*关键文件与变更.*禁止自动发布 #25.*等待审核 #30/s);
+  expect(fitCompactionText('重复。'.repeat(500) + '必须保留原文 #39。', 90)).toContain('必须保留原文 #39。');
+});
+
+it('keeps hard bounds for unstructured and oversized items without splitting surrogate pairs', () => {
+  const text = '禁止删除' + '🐾'.repeat(5000) + '#108\n细节';
+  for (const limit of [0, 1, 7, 40, 63, 64, 65, 999, 1000, 1200]) {
+    const result = fitCompactionText(text, limit);
+    expect(result.length).toBeLessThanOrEqual(limit);
+    expect(Buffer.from(result).toString()).toBe(result);
+    if (limit >= 40) expect(result).toMatch(/禁止删除.*….*#108/);
+  }
+});
+
 it('reserves the merge, caps calls and selects complete source prefixes only', () => {
   const rows = Array.from({ length: 8 }, (_, i) => row(i + 1, 'x'.repeat(20_000)));
   const plan = (maxTurns: number, maxTokens = 0) => planBatches(rows, 24_000, 'previous', { maxTurns, maxTokens }, 2000);
   expect(plan(0)?.count).toBe(4);
+  expect(plan(0)?.partLimit).toBe(1000);
+  expect(plan(0)?.finalLimit).toBe(1200);
+  const tight = plan(5, 300_000)!;
+  expect(tight.count).toBe(4);
+  expect(tight.partLimit).toBe(1000);
+  const smallPlan = (size: number) => planBatches([row(1, 'x'.repeat(size))], 4000, 'y'.repeat(1000),
+    { maxTurns: 3, maxTokens: 0 }, 2000);
+  expect(smallPlan(7000)).toBeUndefined();
+  const smallMerge = smallPlan(6500)!;
+  expect(smallMerge.parts).toHaveLength(2);
+  expect(smallMerge.partLimit * 2 + 1000 + 512).toBeLessThanOrEqual(4000);
+  const limited = planBatches([row(1, 'x'.repeat(2700))], 2000, 'y'.repeat(300),
+    { maxTurns: 3, maxTokens: 0 }, 2000)!;
+  expect(limited.partLimit).toBeLessThan(1000);
+  expect(limited.finalLimit).toBe(666);
   expect(plan(3)?.count).toBe(2);
   expect(plan(2)?.count).toBe(1);
   expect(plan(5, 80_000)?.count).toBe(1);

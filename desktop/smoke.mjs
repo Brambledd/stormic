@@ -60,6 +60,7 @@ try {
   await app.evaluate(({ dialog }, folder) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
   }, project);
+  await page.locator('#btn-settings').click();
   await page.locator('#btn-workspaces').click();
   const phoneStatus = page.waitForResponse(res => res.url() === url + '/api/phone/room');
   await page.locator('#btn-connect-phone').click();
@@ -69,6 +70,9 @@ try {
   assert.equal(await page.locator('.ws-phone input[name="ws-phone-control"][value="control"]').isChecked(), true);
   assert.equal(await page.locator('.ws-phone input[name="ws-phone-scope"][value="current"]').isChecked(), true);
   await page.locator('#ws-dialog-foot').getByText('返回', { exact: true }).click();
+  await page.locator('#ws-dialog .settings-back').click();
+  await page.locator('#settings-dialog #btn-workspaces:focus').waitFor();
+  await page.locator('#btn-workspaces').click();
   console.log('PASS desktop phone controls, sharing off by default');
   await page.locator('#btn-add-workspace').click();
   await page.locator('.ws-group.is-current .ws-name-text').filter({ hasText: '项目 A' }).waitFor();
@@ -87,10 +91,22 @@ try {
   assert.ok(existsSync(join(project, '.stormic')));
   assert.deepEqual(errors, []);
   console.log('PASS native picker bridge (stubbed dialog), workspace switch, busy close guard, bundled Hook and CLI');
+  await page.locator('#btn-settings').click();
+  await page.locator('#settings-dialog input[value="en"]').check();
+  await page.locator('#settings-dialog input[value="dark"]').check();
+  await page.locator('#settings-close').click();
   await app.close();
   app = undefined;
   await assert.rejects(fetch(url + '/api/state'));
   console.log('PASS clean shutdown');
+  app = await _electron.launch({ executablePath, env, args, cwd: root, timeout: 20000 });
+  const reopened = await app.firstWindow({ timeout: 20000 });
+  await reopened.locator('#btn-settings').waitFor({ timeout: 10000 });
+  assert.equal(await reopened.locator('html').getAttribute('lang'), 'en');
+  assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'dark');
+  await app.close();
+  app = undefined;
+  console.log('PASS desktop language and theme after restart');
 } finally {
   // On Windows Playwright's process handle may point to a launcher. Stop the
   // actual isolated app on failure, even if a mock turn is still blocked.

@@ -12,6 +12,15 @@ button{background:#242629;color:white;cursor:pointer}output{color:#ab4242}
 <input id="code" type="password" autocomplete="off" required autofocus>
 <button>进入讨论室</button><output aria-live="polite"></output></form>
 <script>
+// This page is shown before authenticated application assets are available.
+let english = false;
+try { english = localStorage.getItem('stormic.language') === 'en'; } catch {}
+if (english) {
+  document.documentElement.lang = 'en';
+  document.title = 'Sign in to Stormic';
+  document.querySelector('label').textContent = 'Enter the one-time sign-in code from the terminal';
+  document.querySelector('button').textContent = 'Enter room';
+}
 document.querySelector('form').onsubmit = async event => {
   event.preventDefault();
   const input = document.querySelector('input');
@@ -20,7 +29,7 @@ document.querySelector('form').onsubmit = async event => {
   try {
     const response = await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({code})});
     if (response.ok) return location.replace('/');
-    document.querySelector('output').textContent = (await response.json()).error;
-  } catch { document.querySelector('output').textContent = '连接失败，请检查服务状态。'; }
+    document.querySelector('output').textContent = english ? (response.status === 401 ? 'Invalid, expired or used code.' : 'Sign-in failed. Try again.') : (await response.json()).error;
+  } catch { document.querySelector('output').textContent = english ? 'Connection failed. Check the server.' : '连接失败，请检查服务状态。'; }
 };
 </script></html>

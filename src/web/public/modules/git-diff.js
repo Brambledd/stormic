@@ -1,3 +1,4 @@
+import { systemText, t } from './i18n.js';
 import { apiFetch, clipUtf16Safe, el, escapeAttr, scopeKey, state, toast } from './state.js';
 
 let hooks = {
@@ -117,8 +118,8 @@ function renderDiffViewer({
     const q = buildQuoteExcerpt(sourceLabel, filePath, parsed, selStart, selEnd);
     quoteBox.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <strong>引用预览 · ${escapeAttr(q.rangeLabel || '选中片段')}</strong>
-        <span style="font-size:11.5px;color:var(--text-muted)">${q.excerpt.length}/300 字${q.truncated ? '（已按消息上限裁剪）' : ''}</span>
+        <strong>${t('引用预览')} · ${escapeAttr(q.rangeLabel || t('选中片段'))}</strong>
+        <span style="font-size:11.5px;color:var(--text-muted)">${q.excerpt.length}/300 ${t('字')}${q.truncated ? t('（已按消息上限裁剪）') : ''}</span>
       </div>
       <pre>${escapeAttr(q.excerpt)}</pre>
     `;
@@ -194,11 +195,11 @@ function renderDiffViewer({
     const quoteBtn = document.createElement('button');
     quoteBtn.type = 'button';
     quoteBtn.className = 'git-btn-outline';
-    quoteBtn.textContent = '引用到讨论';
+    quoteBtn.textContent = t('引用到讨论');
     quoteBtn.addEventListener('click', () => {
       const q = updateQuoteBox();
       if (!q) return;
-      if (state.activeQuote && !window.confirm('当前输入框已有引用内容，是否替换为所选代码差异？')) {
+      if (state.activeQuote && !window.confirm(t('当前输入框已有引用内容，是否替换为所选代码差异？'))) {
         return;
       }
       if (!hooks.setComposerQuote({
@@ -210,7 +211,7 @@ function renderDiffViewer({
       el.gitDialog.close();
       if (window.innerWidth <= 960) hooks.closeMobileGitPanel();
       hooks.insertIntoComposer('', { focus: true });
-      toast('已将选中差异附加到输入框草稿');
+      toast(t('已将选中差异附加到输入框草稿'));
     });
     el.gitDialogFoot.appendChild(quoteBtn);
   }
@@ -239,7 +240,7 @@ async function runStageMutation(action, fileToken, btn) {
   const requestId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   state.git.busyOp = true;
   btn.disabled = true;
-  btn.textContent = action === 'stage' ? '暂存中…' : '取消暂存中…';
+  btn.textContent = action === 'stage' ? t('暂存中…') : t('取消暂存中…');
   try {
     await apiFetch(`/api/git/${action}`, {
       method: 'POST',
@@ -247,17 +248,17 @@ async function runStageMutation(action, fileToken, btn) {
     });
     el.gitDialog.close();
     await hooks.refreshStatus(true);
-    toast(action === 'stage' ? '已暂存该文件' : '已取消该文件暂存');
+    toast(action === 'stage' ? t('已暂存该文件') : t('已取消该文件暂存'));
   } catch (err) {
     if (err.data?.outcome === 'unknown' || err.status === 504) {
       const op = await pollUnknownOperation(requestId);
       await hooks.refreshStatus(true);
       if (op?.status === 'succeeded') {
         el.gitDialog.close();
-        toast('操作已完成，状态已刷新');
+        toast(t('操作已完成，状态已刷新'));
         return;
       }
-      state.git.staleNotice = err.message || 'Git 操作结果未明，已刷新仓库状态，请核对后再试。';
+      state.git.staleNotice = err.message || t('Git 操作结果未明，已刷新仓库状态，请核对后再试。');
       toast(state.git.staleNotice, 'error');
     } else {
       if (err.status === 409) {
@@ -267,7 +268,7 @@ async function runStageMutation(action, fileToken, btn) {
       toast(err.message, 'error');
     }
     btn.disabled = false;
-    btn.textContent = action === 'stage' ? '暂存此文件' : '取消暂存';
+    btn.textContent = action === 'stage' ? t('暂存此文件') : t('取消暂存');
   } finally {
     state.git.busyOp = false;
     hooks.renderPanel?.();
@@ -285,11 +286,11 @@ export async function openRepoFileDiff(entry, { planId = null } = {}) {
   const capturedScope = scopeKey();
   const capturedEpoch = state.epoch;
   const { name, dir } = splitDirAndName(entry.path);
-  const layerLabel = entry.layer === 'staged' ? '已暂存 · HEAD → 暂存区' : '未暂存 · 暂存区 → 工作区';
+  const layerLabel = entry.layer === 'staged' ? t('已暂存 · HEAD → 暂存区') : t('未暂存 · 暂存区 → 工作区');
 
   el.gitDialogTitle.textContent = name;
-  el.gitDialogContext.textContent = `${layerLabel} · ${dir || '项目根目录'}`;
-  el.gitDialogBody.innerHTML = '<div class="git-diff-empty">正在读取文件差异…</div>';
+  el.gitDialogContext.textContent = `${layerLabel} · ${dir || t('项目根目录')}`;
+  el.gitDialogBody.innerHTML = `<div class="git-diff-empty">${t('正在读取文件差异…')}</div>`;
   el.gitDialogFoot.innerHTML = '';
   if (!el.gitDialog.open) el.gitDialog.showModal();
 
@@ -306,13 +307,13 @@ export async function openRepoFileDiff(entry, { planId = null } = {}) {
     });
     if (seq !== diffReqSeq || scopeKey() !== capturedScope || state.epoch !== capturedEpoch) return;
 
-    const renameNote = diff.oldPath ? `重命名：${diff.oldPath} → ${diff.path}` : '';
-    const emptyReason = [renameNote, diff.reason].filter(Boolean).join(' · ');
+    const renameNote = diff.oldPath ? `${t('重命名')}: ${diff.oldPath} → ${diff.path}` : '';
+    const emptyReason = [renameNote, t(diff.reason)].filter(Boolean).join(' · ');
     const actions = [];
 
     if (planId) {
       actions.push({
-        label: '返回核对',
+        label: t('返回核对'),
         primary: true,
         onClick: () => hooks.onReturnToPlan(),
       });
@@ -320,35 +321,35 @@ export async function openRepoFileDiff(entry, { planId = null } = {}) {
       const canMutate = Boolean(diff.fileToken && status?.permissions?.canWrite);
       if (entry.layer === 'unstaged' && !entry.conflicted && !diff.protected) {
         actions.push({
-          label: '暂存此文件',
+          label: t('暂存此文件'),
           primary: canMutate,
           disabled: !canMutate,
           onClick: (btn) => void runStageMutation('stage', diff.fileToken, btn),
         });
       } else if (entry.layer === 'staged' && !diff.protected) {
         actions.push({
-          label: '取消暂存',
+          label: t('取消暂存'),
           primary: false,
           disabled: !canMutate,
           onClick: (btn) => void runStageMutation('unstage', diff.fileToken, btn),
         });
       }
       actions.push({
-        label: '关闭',
+        label: t('关闭'),
         onClick: () => el.gitDialog.close(),
       });
     }
 
     const footerMeta = planId
-      ? '来自当前提交核对计划（只读复查）'
+      ? t('来自当前提交核对计划（只读复查）')
       : status?.permissions?.canWrite
-        ? '按整文件操作，作用于共享暂存区'
-        : status?.permissions?.writeDisabledReason || '当前仅开放只读审查';
+        ? t('按整文件操作，作用于共享暂存区')
+        : systemText(status?.permissions?.writeDisabledReason) || t('当前仅开放只读审查');
 
     renderDiffViewer({
       title: name,
       context: `${layerLabel} · ${entry.oldPath ? `${entry.oldPath} → ` : ''}${entry.path}`,
-      sourceLabel: entry.layer === 'staged' ? '暂存区' : '工作区',
+      sourceLabel: entry.layer === 'staged' ? t('暂存区') : t('工作区'),
       filePath: entry.path,
       patch: diff.patch || '',
       emptyReason,
@@ -364,14 +365,14 @@ export async function openRepoFileDiff(entry, { planId = null } = {}) {
     renderDiffViewer({
       title: name,
       context: `${layerLabel} · ${entry.path}`,
-      sourceLabel: entry.layer === 'staged' ? '暂存区' : '工作区',
+      sourceLabel: entry.layer === 'staged' ? t('暂存区') : t('工作区'),
       filePath: entry.path,
       patch: '',
-      emptyReason: err.message || '读取差异失败',
-      footerMeta: '请刷新仓库状态后重试',
+      emptyReason: err.message || t('读取差异失败'),
+      footerMeta: t('请刷新仓库状态后重试'),
       actions: planId
-        ? [{ label: '返回核对', primary: true, onClick: () => hooks.onReturnToPlan() }]
-        : [{ label: '关闭', onClick: () => el.gitDialog.close() }],
+        ? [{ label: t('返回核对'), primary: true, onClick: () => hooks.onReturnToPlan() }]
+        : [{ label: t('关闭'), onClick: () => el.gitDialog.close() }],
     });
   }
 }
@@ -386,32 +387,32 @@ export function openTurnSnapshotFileDiff(file, snapshotMeta) {
   const actions = [];
   if (matchingRepoEntry) {
     actions.push({
-      label: '查看当前仓库同名项',
+      label: t('查看当前仓库同名项'),
       onClick: () => hooks.openRepoDiffForPath(matchingRepoEntry),
     });
   }
   actions.push({
-    label: '关闭',
+    label: t('关闭'),
     primary: true,
     onClick: () => el.gitDialog.close(),
   });
 
   const reason = [
-    file.estimated && '超出逐行比较上限，未确认的部分按整段替换估算',
-    file.truncated && '快照内容过长已截断（历史差异只读）',
+    file.estimated && t('超出逐行比较上限，未确认的部分按整段替换估算'),
+    file.truncated && t('快照内容过长已截断（历史差异只读）'),
   ].filter(Boolean).join(' · ');
   if (!el.gitDialog.open) el.gitDialog.showModal();
 
   renderDiffViewer({
     title: name,
-    context: `回合快照 · ${snapshotMeta.senderName || '成员'} #${String(snapshotMeta.seq || '').padStart(3, '0')} · ${dir || '项目根目录'}`,
-    sourceLabel: '回合快照',
+    context: `${t('回合快照')} · ${snapshotMeta.senderName || t('成员')} #${String(snapshotMeta.seq || '').padStart(3, '0')} · ${dir || t('项目根目录')}`,
+    sourceLabel: t('回合快照'),
     filePath: file.path,
     patch: file.patch || '',
     emptyReason: file.missingObject
-      ? '快照对象缺失，无法还原差异。列表中的行数来自原始记录。'
-      : file.patch ? reason : '该文件在快照中无文本差异可展示（可能为空文件或二进制文件）。',
-    footerMeta: '历史回合快照仅作审查参考，实际提交以当前仓库暂存区为准',
+      ? t('快照对象缺失，无法还原差异。列表中的行数来自原始记录。')
+      : file.patch ? reason : t('该文件在快照中无文本差异可展示（可能为空文件或二进制文件）。'),
+    footerMeta: t('历史回合快照仅作审查参考，实际提交以当前仓库暂存区为准'),
     actions,
   });
 }

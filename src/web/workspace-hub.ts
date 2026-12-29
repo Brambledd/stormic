@@ -1,3 +1,6 @@
+import { AnalyticsStore, type AnalyticsRow } from '../core/analytics-store.js';
+import { analyticsQuery, buildAnalyticsSummary, buildAnalyticsLedger, buildAnalyticsHeatmap,
+  formatAnalyticsCsv, InvalidAnalyticsQuery } from '../core/analytics.js';
 import { dataDirName } from '../core/brand.js';
 import { randomUUID } from 'node:crypto';
 import { discoverLocalCliCandidates, getCliGuidance } from '../adapters/cli-discovery.js';
@@ -407,6 +410,9 @@ export class WorkspaceHub {
       fallbackTarget: rec.preferences.fallbackTarget,
       maxAutoHops: rec.preferences.maxAutoHops,
       autoStartGoals: rec.preferences.autoStartGoals === true,
+      ...(rec.preferences.contextPolicy
+        ? { contextPolicy: { ...DEFAULT_CONFIG.contextPolicy, ...rec.preferences.contextPolicy } }
+        : {}),
       maxTurnsPerWave: rec.preferences.maxTurnsPerWave ?? DEFAULT_CONFIG.maxTurnsPerWave,
       maxWaveTokens: rec.preferences.maxWaveTokens ?? DEFAULT_CONFIG.maxWaveTokens,
       maxWaveDurationMs: rec.preferences.maxWaveDurationMs ?? DEFAULT_CONFIG.maxWaveDurationMs,
@@ -1016,6 +1022,50 @@ export class WorkspaceHub {
     });
     this.scheduleWorkspaceListBroadcast();
     return { workspace: res.record, created: res.created };
+  }
+
+  private readonly analyticsStores = new Map<string, AnalyticsStore>();
+
+  async analytics(workspaceId: string, endpoint: string, params: URLSearchParams, signal: AbortSignal) {
+    let q;
+    try { q = analyticsQuery(params); } catch (error) {
+      if (error instanceof InvalidAnalyticsQuery) throw new RequestError(400, 'Invalid analytics parameter: ' + error.message);
+      throw error;
+    }
+    if (this.isRemote && (q.scope === 'all' || workspaceId !== STARTUP_WORKSPACE_ID)) {
+      throw new RequestError(403, '远程监听模式下仅允许访问启动项目。');
+    }
+    const records = this.registry.list().filter(r => q.scope === 'all' || r.id === workspaceId);
+    const rows: AnalyticsRow[] = [];
+    const revision = this.registry.revision;
+    let skippedWorkspaces = 0, invalid = 0;
+    const worker = async () => {
+      for (let rec = records.shift(); rec; rec = records.shift()) {
+        signal.throwIfAborted();
+        if (!verifyRecordIdentity(rec).ok) { skippedWorkspaces++; continue; }
+        let store = this.analyticsStores.get(rec.id);
+        if (!store) this.analyticsStores.set(rec.id, store = new AnalyticsStore());
+        try {
+          const stats = await store.scan(rec.rootPath, rec.id, rec.name, signal);
+          if (!verifyRecordIdentity(rec).ok) { skippedWorkspaces++; continue; }
+          for (const row of stats.rows) rows.push(row);
+          invalid += stats.invalid;
+        } catch {
+          signal.throwIfAborted();
+          skippedWorkspaces++;
+        }
+      }
+    };
+    await Promise.all([worker(),worker()]);
+    signal.throwIfAborted();
+    if (revision !== this.registry.revision) throw new RequestError(409, '工作区已变化，请刷新后重试。');
+    if (endpoint === 'requests.csv') {
+      if (invalid || skippedWorkspaces) throw new RequestError(409, '部分数据不可用，无法完整导出。');
+      return formatAnalyticsCsv(rows,q);
+    }
+    const result = endpoint === 'requests' ? buildAnalyticsLedger(rows,q) : endpoint === 'heatmap' ?
+      buildAnalyticsHeatmap(rows,q) : buildAnalyticsSummary(rows,this.sharedAgents.map(({id,name}) => ({id,name})),q);
+    return { ...result, skippedWorkspaces, invalid };
   }
 
   getWorkspaceSessions(workspaceId: string): {
@@ -1648,6 +1698,7 @@ export class WorkspaceHub {
     let removed: RegisteredWorkspaceRecord;
     try {
       removed = this.registry.remove(workspaceId, expectedRevision);
+      this.analyticsStores.delete(workspaceId);
     } catch (err) {
       if (runtime) runtime.draining = false;
       const msg = err instanceof Error ? err.message : String(err);
@@ -2032,6 +2083,7 @@ export class WorkspaceHub {
       fallbackTarget: next.fallbackTarget,
       maxAutoHops: next.maxAutoHops,
       autoStartGoals: next.autoStartGoals === true,
+      ...(next.contextPolicy ? { contextPolicy: next.contextPolicy } : {}),
       ...(next.maxTurnsPerWave !== undefined ? { maxTurnsPerWave: next.maxTurnsPerWave } : {}),
       ...(next.maxWaveTokens !== undefined ? { maxWaveTokens: next.maxWaveTokens } : {}),
       ...(next.maxWaveDurationMs !== undefined ? { maxWaveDurationMs: next.maxWaveDurationMs } : {}),

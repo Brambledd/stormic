@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+import { setSettingsBack } from './settings.js';
 import { apiFetch, el, escapeAttr, getNodeColor, scopeKey, state, storagePrefix, toast } from './state.js';
 import { extractDiscussion } from './workflow-outline.js';
 import { openRules, ruleLabel } from './workflow-rules.js';
@@ -20,10 +22,10 @@ const parents = id => flow.edges.filter(e => e.to === id);
 const children = id => flow.edges.filter(e => e.from === id);
 const leaves = () => flow.nodes.filter(n => !children(n.id).length);
 const unassigned = n => n.kind !== 'collect' && !n.agentId;
-const stepName = n => n.kind === 'collect' ? '汇集结果' : unassigned(n) ? '待选成员' : member(n.agentId)?.name || '成员不可用';
+const stepName = n => n.kind === 'collect' ? t('汇集结果') : unassigned(n) ? t('待选成员') : member(n.agentId)?.name || t('成员不可用');
 const canRun = n => n.kind === 'collect' || !!member(n.agentId);
 const joinNames = { all: '全部成功', any: '首个成功', settled: '等待全部结束', quorum: '至少成功' };
-const joinName = node => node.join === 'quorum' ? '至少 ' + node.minimum + ' 个成功' : joinNames[node.join || 'all'];
+const joinName = node => node.join === 'quorum' ? t('至少 ') + node.minimum + t(' 个成功') : t(joinNames[node.join || 'all']);
 const decisions = { pass: '通过', revise: '需修改' };
 const dispatchModes = {
   route: ['路由', 1, '选择一位直连成员，每次只唤醒一个候选节点。'],
@@ -48,7 +50,7 @@ function layers() {
   const result = [];
   while (pendingNodes.size) {
     const ready = [...pendingNodes].filter(n => parents(n.id).every(e => !pendingNodes.has(findNode(e.from))));
-    if (!ready.length) throw new Error('连线会形成循环，请选择其他节点。');
+    if (!ready.length) throw new Error(t('连线会形成循环，请选择其他节点。'));
     result.push(ready);
     ready.forEach(n => pendingNodes.delete(n));
   }
@@ -96,26 +98,26 @@ function readDraft() {
 }
 
 function refreshLibrary() {
-  const choices = [['', !flow.id && !editingDraft && flow.nodes.length ? '未保存画布' : '空白画布']];
-  if (stored) choices.push([':draft', '本页草稿 · ' + (stored.flow.name || '未命名')]);
+  const choices = [['', !flow.id && !editingDraft && flow.nodes.length ? t('未保存画布') : t('空白画布')]];
+  if (stored) choices.push([':draft', t('本页草稿 · ') + (stored.flow.name || t('未命名'))]);
   options(field('library'), [...choices, ...items.map(w => [w.id, w.name])]);
   field('library').value = editingDraft ? ':draft' : flow.id || '';
 }
 
 field('draft').onclick = () => {
-  if (scope !== scopeKey()) return status('讨论室已切换，请重新打开工作流。', true);
-  if (stored && !editingDraft && !window.confirm('替换本标签页中此讨论室的草稿「' + (stored.flow.name || '未命名') + '」？')) return;
+  if (scope !== scopeKey()) return status(t('讨论室已切换，请重新打开工作流。'), true);
+  if (stored && !editingDraft && !window.confirm(t('替换本标签页中此讨论室的草稿「') + (stored.flow.name || t('未命名')) + '」？')) return;
   try {
     const data = currentDraft();
     sessionStorage.setItem(draftKey, JSON.stringify(data));
     stored = structuredClone(data);
   } catch {
-    return status('浏览器暂存失败，请保持页面开启。', true);
+    return status(t('浏览器暂存失败，请保持页面开启。'), true);
   }
   editingDraft = dirty = true;
   refreshLibrary();
   refreshStatus();
-  status('已暂存画布和任务，仅本标签页可恢复。' + field('status').textContent);
+  status(t('已暂存画布和任务，仅本标签页可恢复。') + field('status').textContent);
 };
 
 function clearLocalDraft() {
@@ -124,12 +126,12 @@ function clearLocalDraft() {
     sessionStorage.removeItem(draftKey);
     stored = null;
   } catch {
-    toast('未能清除浏览器中的旧草稿', 'error');
+    toast(t('未能清除浏览器中的旧草稿'), 'error');
   }
 }
 
 field('forget').onclick = () => {
-  if (!window.confirm('清除本标签页的暂存记录？当前画布会保留，刷新后无法恢复。')) return;
+  if (!window.confirm(t('清除本标签页的暂存记录？当前画布会保留，刷新后无法恢复。'))) return;
   clearLocalDraft();
   if (!stored) {
     editingDraft = false;
@@ -140,35 +142,35 @@ field('forget').onclick = () => {
 
 function findIssue() {
   const remaining = flow.nodes.filter(unassigned);
-  if (remaining.length) return [remaining[0], '还有 ' + remaining.length + ' 个节点待选成员。', 'member'];
+  if (remaining.length) return [remaining[0], t('还有 ') + remaining.length + t(' 个节点待选成员。'), 'member'];
   const unavailable = flow.nodes.find(n => !canRun(n));
-  if (unavailable) return [unavailable, '存在不可用的成员，请重新选择。', 'member'];
+  if (unavailable) return [unavailable, t('存在不可用的成员，请重新选择。'), 'member'];
   const ends = leaves();
   if (ends.length > 1) return [ends.find(isolated) || ends.at(-1),
-    '节点未连通。请连接下游或汇集 ' + ends.length + ' 个末端。'];
+    t('节点未连通。请连接下游或汇集 ') + ends.length + t(' 个末端。')];
   for (const n of flow.nodes) {
     const inputs = parents(n.id), outputs = children(n.id);
-    if (n.kind === 'collect' && (inputs.length < 2 || outputs.length)) return [n, '汇集节点应位于末尾，并连接至少两个上游。'];
+    if (n.kind === 'collect' && (inputs.length < 2 || outputs.length)) return [n, t('汇集节点应位于末尾，并连接至少两个上游。')];
     if (n.revisions) {
       const writer = findNode(inputs[0]?.from);
       if (inputs.length !== 1 || !writer || inputs[0].when || children(writer.id).length !== 1 ||
-          writer.output === 'decision' || dispatchModes[writer.output]) return [n, '自动返工需要一个仅连接本评审的文本或 JSON 写作节点。'];
+          writer.output === 'decision' || dispatchModes[writer.output]) return [n, t('自动返工需要一个仅连接本评审的文本或 JSON 写作节点。')];
     }
     if (dispatchModes[n.output]) {
       const targets = outputs.map(e => findNode(e.to));
-      if (!targets.some(t => t.kind !== 'collect')) return [n, '分派节点需要连接候选成员。'];
+      if (!targets.some(t => t.kind !== 'collect')) return [n, t('分派节点需要连接候选成员。')];
       const canFinish = ['handoff', 'swarm'].includes(n.output);
       if (canFinish !== targets.some(t => t.kind === 'collect')) {
-        return [n, canFinish ? '此节点还需直连汇集节点。' : '此节点只能直接连接候选成员。'];
+        return [n, canFinish ? t('此节点还需直连汇集节点。') : t('此节点只能直接连接候选成员。')];
       }
     }
     const fallback = outputs.filter(e => e.when === 'otherwise');
     if (fallback.length > 1 || (fallback.length && !outputs.some(e => e.when && e.when !== 'otherwise'))) {
-      return [n, '「否则」只能设置一次，并且需要其他条件分支。'];
+      return [n, t('「否则」只能设置一次，并且需要其他条件分支。')];
     }
-    if (!n.task.trim()) return [n, '请填写节点任务。', 'task'];
+    if (!n.task.trim()) return [n, t('请填写节点任务。'), 'task'];
   }
-  if (!flow.name.trim()) return [null, '请填写工作流名称。', 'name'];
+  if (!flow.name.trim()) return [null, t('请填写工作流名称。'), 'name'];
 }
 
 function refreshStatus() {
@@ -176,9 +178,9 @@ function refreshStatus() {
   const temporary = !dirty && flow.id && savedIteration !== JSON.stringify(readIteration());
   field('temporary').hidden = !temporary;
   const savedHere = matchesDraft();
-  field('version').textContent = (flow.id ? '版本 ' + flow.revision : '新工作流') +
-    (savedHere ? ' · 本页已暂存' : dirty ? ' · 未保存' : '');
-  field('run').textContent = dirty || !flow.id ? '保存并运行' : '运行工作流';
+  field('version').textContent = (flow.id ? t('版本 ') + flow.revision : t('新工作流')) +
+    (savedHere ? t(' · 本页已暂存') : dirty ? t(' · 未保存') : '');
+  field('run').textContent = dirty || !flow.id ? t('保存并运行') : t('运行工作流');
   const issue = findIssue();
   const blocked = !flow.nodes.length || !members.length || !!issue || !!error;
   field('save').disabled = blocked;
@@ -190,7 +192,7 @@ function refreshStatus() {
   for (const n of flow.nodes) card(n).querySelector('.wf-card').toggleAttribute('data-issue', !source && n === issue?.[0]);
   if (!locate.hidden) {
     const [node, , input] = issue;
-    locate.textContent = node ? '定位节点 ' + (order().indexOf(node) + 1) : '填写名称';
+    locate.textContent = node ? t('定位节点 ') + (order().indexOf(node) + 1) : t('填写名称');
     locate.onclick = () => {
       if (node) {
         selected = node;
@@ -203,7 +205,7 @@ function refreshStatus() {
   field('forget').hidden = !editingDraft;
   field('remove').hidden = !flow.id;
   if (!editingDraft && !flow.id && field('library').options.length) {
-    field('library').options[0].text = dirty ? '未保存画布' : '空白画布';
+    field('library').options[0].text = dirty ? t('未保存画布') : t('空白画布');
   }
   const full = flow.nodes.length >= 24;
   const collector = flow.nodes.some(n => n.kind === 'collect');
@@ -214,21 +216,21 @@ function refreshStatus() {
   const fallback = selected && parents(selected.id).some(e => e.when === 'otherwise');
   field('parallel').hidden = !selected || selected.kind === 'collect';
   field('parallel').disabled = !members.length || !selected || full || selected.kind === 'collect' || fallback;
-  field('parallel').title = fallback ? '不能复制「否则」分支，请添加独立节点后连线' : '与选中节点共享上下游，独立执行';
+  field('parallel').title = fallback ? t('不能复制「否则」分支，请添加独立节点后连线') : t('与选中节点共享上下游，独立执行');
   const routed = selected && (children(selected.id).some(e => e.when) || dispatchModes[selected.output]);
   field('insert').disabled = field('parallel').disabled || routed;
-  field('insert').title = routed ? '此节点按条件选择下游，请在具体分支上插入' : '';
+  field('insert').title = routed ? t('此节点按条件选择下游，请在具体分支上插入') : '';
   field('arrange').disabled = !flow.nodes.length;
   const outgoing = selected ? children(selected.id).length : 0;
   field('branches').hidden = !outgoing;
-  field('branches').textContent = outgoing > 1 ? '设置 ' + outgoing + ' 条下游连线' : '设置下游连线';
-  if (!members.length) return status('当前讨论室没有支持只读执行的成员，请先编辑成员。', true);
-  if (source) return status('点击高亮节点完成连线。点击空白处或按 Esc 取消。');
-  if (!flow.nodes.length) return status('工作流保存在当前工作区，可在不同讨论室复用。');
+  field('branches').textContent = outgoing > 1 ? t('设置 ') + outgoing + t(' 条下游连线') : t('设置下游连线');
+  if (!members.length) return status(t('当前讨论室没有支持只读执行的成员，请先编辑成员。'), true);
+  if (source) return status(t('点击高亮节点完成连线。点击空白处或按 Esc 取消。'));
+  if (!flow.nodes.length) return status(t('工作流保存在当前工作区，可在不同讨论室复用。'));
   if (issue) return status(issue[1]);
   if (error || budgetError) return status(error || budgetError, true);
-  if (state.isBusy || state.activeProtocol) return status('当前讨论室正在运行，可先编辑和保存。');
-  if (!field('topic').value.trim()) return status('画布已就绪。填写本次任务后可以运行。');
+  if (state.isBusy || state.activeProtocol) return status(t('当前讨论室正在运行，可先编辑和保存。'));
+  if (!field('topic').value.trim()) return status(t('画布已就绪。填写本次任务后可以运行。'));
   const busyMember = layers().some(row => new Set(row.map(n => n.agentId)).size < row.length);
   const count = flow.nodes.reduce((sum, n) => {
     if (n.kind === 'collect') return sum;
@@ -236,9 +238,9 @@ function refreshStatus() {
     const exclusive = limit ? children(n.id).filter(e => parents(e.to).length === 1 && findNode(e.to).kind !== 'collect').length : 0;
     return sum + 1 + 2 * (n.revisions || 0) - Math.max(0, exclusive - (limit || 0));
   }, 0);
-  if (readIteration()) return status('循环改进 · ' + field('estimate').textContent);
-  status('共 ' + flow.nodes.length + ' 步 · 最多调用 ' + count + ' 次　' +
-    (busyMember ? '同一成员的并行节点会排队。' : flow.edges.length ? '点击连线设置传递条件。' : '拖动卡片调整布局，点击上下圆点连线。'));
+  if (readIteration()) return status(t('循环改进 · ') + field('estimate').textContent);
+  status(t('共 ') + flow.nodes.length + t(' 步 · 最多调用 ') + count + t(' 次　') +
+    (busyMember ? t('同一成员的并行节点会排队。') : flow.edges.length ? t('点击连线设置传递条件。') : t('拖动卡片调整布局，点击上下圆点连线。')));
 }
 
 function drawLines(cursor) {
@@ -261,9 +263,9 @@ function drawLines(cursor) {
       : 'M' + a + ' ' + b + 'v16 H' + side + ' V' + (y - 16) + ' H' + x + ' V' + y;
     const color = when === 'revise' || when === 'otherwise' ? '#a36629' : when ? '#34755d' : '#617990';
     const editable = !monitorId && !temporary && !cursor;
-    const text = when ? ruleLabel(when) : earlyExit ? '自行交付' : dispatchModes[from.output] ? '按分派' : '始终';
+    const text = when ? ruleLabel(when) : earlyExit ? t('自行交付') : dispatchModes[from.output] ? t('按分派') : t('始终');
     if (editable) {
-      const label = '设置连线 ' + (sorted.indexOf(from) + 1) + ' → ' + (sorted.indexOf(findNode(edge.to)) + 1) + ' · ' + text;
+      const label = t('设置连线 ') + (sorted.indexOf(from) + 1) + ' → ' + (sorted.indexOf(findNode(edge.to)) + 1) + ' · ' + text;
       svg += '<g class="wf-line" tabindex="0" role="button" data-edge="' + index + '" aria-label="' + escapeAttr(label) +
         '"><title>' + escapeAttr(label) + '</title><path d="' + path + '" fill="none" stroke="transparent" stroke-width="22"/>';
     }
@@ -336,16 +338,16 @@ function drawCards() {
     const label = idx + ' · ' + escapeAttr(name) +
       (Number.isSafeInteger(node.sourceSeq) ? ' · #' + node.sourceSeq : '');
     const count = parents(node.id).length;
-    const mode = dispatchModes[node.output]?.[0] ||
-      (node.revisions ? '返工 ≤ ' + node.revisions : node.output === 'decision' ? '评审' : node.output === 'json' ? 'JSON' : '');
-    const role = !monitorId && isolated(node) ? '未连接' : [mode, node.approval && '审批'].filter(Boolean).join(' · ') ||
-      (count > 1 ? joinName(node) : !count ? '输入' : !children(node.id).length ? '输出' : '处理');
+    const mode = t(dispatchModes[node.output]?.[0]) ||
+      (node.revisions ? t('返工 ≤ ') + node.revisions : node.output === 'decision' ? t('评审') : node.output === 'json' ? 'JSON' : '');
+    const role = !monitorId && isolated(node) ? t('未连接') : [mode, node.approval && t('审批')].filter(Boolean).join(' · ') ||
+      (count > 1 ? joinName(node) : !count ? t('输入') : !children(node.id).length ? t('输出') : t('处理'));
     group.innerHTML = '<button class="wf-card" aria-pressed="' + (selected === node) + '"><b><span>' + label +
-      '</span><small>' + escapeAttr(role) + '</small></b><em>' + escapeAttr(node.task || '填写本步任务') + '</em></button>';
+      '</span><small>' + escapeAttr(role) + '</small></b><em>' + escapeAttr(node.task || t('填写本步任务')) + '</em></button>';
     if (!monitorId) {
-      group.insertAdjacentHTML('beforeend', '<button class="wf-port wf-in" aria-label="连接到 ' + label + '" title="添加上游"></button>');
+      group.insertAdjacentHTML('beforeend', '<button class="wf-port wf-in" aria-label="' + t('连接到') + ' ' + label + '" title="' + t('添加上游') + '"></button>');
       if (node.kind !== 'collect') group.insertAdjacentHTML('beforeend',
-        '<button class="wf-port wf-out" aria-label="从 ' + label + ' 连线" aria-pressed="' + (source === node) + '" title="连接下游"></button>');
+        '<button class="wf-port wf-out" aria-label="' + t('从') + ' ' + label + ' ' + t('连线') + '" aria-pressed="' + (source === node) + '" title="' + t('连接下游') + '"></button>');
     }
     canvas.append(group);
   }
@@ -367,9 +369,9 @@ function render() {
     return;
   }
   const sorted = order();
-  field('step').textContent = '节点 ' + (sorted.indexOf(selected) + 1);
-  options(field('member'), [['', '请选择执行成员'], ...members.map(a => [a.id, a.name])]);
-  if (selected.agentId && !member(selected.agentId)) field('member').add(new Option('不可用 · ' + selected.agentId, selected.agentId));
+  field('step').textContent = t('节点 ') + (sorted.indexOf(selected) + 1);
+  options(field('member'), [['', t('请选择执行成员')], ...members.map(a => [a.id, a.name])]);
+  if (selected.agentId && !member(selected.agentId)) field('member').add(new Option(t('不可用 · ') + selected.agentId, selected.agentId));
   field('member').value = selected.agentId;
   field('task').value = selected.task;
   const inputs = parents(selected.id);
@@ -383,22 +385,22 @@ function render() {
   field('retry-label').hidden = selected.output !== 'decision';
   field('retry').value = String(selected.revisions || 0);
   field('format-note').hidden = !selected.output || selected.output === 'text';
-  field('format-note').textContent = dispatchModes[selected.output]?.[2] ||
-    (selected.output === 'json' ? '任务中写明所需字段。仅校验输出是 JSON 对象。'
-    : selected.revisions ? '只允许一个专属上游。评审通过后传递通过稿和评语，超限则本步失败。'
-    : '系统校验 decision 和 feedback。点击连线可按评审结果分流。');
+  field('format-note').textContent = t(dispatchModes[selected.output]?.[2]) ||
+    (selected.output === 'json' ? t('任务中写明所需字段。仅校验输出是 JSON 对象。')
+    : selected.revisions ? t('只允许一个专属上游。评审通过后传递通过稿和评语，超限则本步失败。')
+    : t('系统校验 decision 和 feedback。点击连线可按评审结果分流。'));
   const label = n => (sorted.indexOf(n) + 1) + ' · ' + stepName(n) + ' ' + n.task.slice(0, 14);
   const descendants = new Set([selected.id]);
   for (const n of sorted) if (descendants.has(n.id)) children(n.id).forEach(e => descendants.add(e.to));
   const choices = sorted.filter(n => !descendants.has(n.id) && n.kind !== 'collect' && !inputs.some(e => e.from === n.id));
-  options(field('parent'), [['', inputs.length ? '断开全部上游' : '无上游 · 直接接收原题'],
+  options(field('parent'), [['', inputs.length ? t('断开全部上游') : t('无上游 · 直接接收原题')],
     ...inputs.map(e => [e.from, label(findNode(e.from))]), ...choices.map(n => [n.id, '＋ ' + label(n)])]);
   field('parent').value = inputs[0]?.from || '';
   field('parents').replaceChildren();
   for (const edge of inputs) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = label(findNode(edge.from)) + ' · ' + (edge.when ? ruleLabel(edge.when) : '设置连线');
+    btn.textContent = label(findNode(edge.from)) + ' · ' + (edge.when ? ruleLabel(edge.when) : t('设置连线'));
     btn.onclick = () => editConnections(findNode(edge.from), edge);
     field('parents').append(btn);
   }
@@ -409,8 +411,8 @@ function render() {
   field('min').value = String(selected.minimum || inputs.length);
   field('context-label').hidden = !inputs.length || collector;
   field('input-note').hidden = !!inputs.length && !collector;
-  field('input-note').textContent = collector ? '直接列出成功回答，不调用模型。'
-    : isolated(selected) ? '无上游、无下游。拖动底部圆点到目标节点即可连线。' : '首步接收用户原题';
+  field('input-note').textContent = collector ? t('直接列出成功回答，不调用模型。')
+    : isolated(selected) ? t('无上游、无下游。拖动底部圆点到目标节点即可连线。') : t('首步接收用户原题');
   field('context').value = inputs[0]?.includeTopic ? 'both' : 'previous';
 
   const adv = field('node-advanced');
@@ -418,25 +420,25 @@ function render() {
     adv.hidden = collector;
     if (!collector) {
       const fmtLabels = {
-        text: '自由文本',
+        text: t('自由文本'),
         json: 'JSON',
-        decision: '评审决策',
-        route: '智能路由',
-        assign: '主从调度',
-        handoff: '专家交接',
-        swarm: '自由协作',
+        decision: t('评审决策'),
+        route: t('智能路由'),
+        assign: t('主从调度'),
+        handoff: t('专家交接'),
+        swarm: t('自由协作'),
       };
       const summaryParts = [fmtLabels[selected.output || 'text'] || selected.output];
-      if (selected.output === 'decision' && selected.revisions) summaryParts.push('返工 ≤ ' + selected.revisions);
-      if (selected.approval) summaryParts.push('人工审批');
-      if (inputs.length > 0 && !inputs[0]?.includeTopic) summaryParts.push('仅上游');
+      if (selected.output === 'decision' && selected.revisions) summaryParts.push(t('返工 ≤ ') + selected.revisions);
+      if (selected.approval) summaryParts.push(t('人工审批'));
+      if (inputs.length > 0 && !inputs[0]?.includeTopic) summaryParts.push(t('仅上游'));
       const hasAdvanced = Boolean(
         (selected.output && selected.output !== 'text') ||
         selected.approval ||
         selected.revisions ||
         (inputs.length > 0 && !inputs[0]?.includeTopic),
       );
-      field('adv-summary').textContent = '高级编排 · ' + summaryParts.join(' · ');
+      field('adv-summary').textContent = t('高级编排 · ') + summaryParts.join(' · ');
       if (lastAdvNodeId !== selected.id) {
         adv.open = hasAdvanced;
         lastAdvNodeId = selected.id;
@@ -511,7 +513,7 @@ function editConnections(from, current) {
   });
   openRules({
     source: from, label: label(from), branches, current, post, supported: edgeRules,
-    locked: dispatchModes[from.output]?.[2] || (from.revisions && '此节点已开启自动返工，通过后才传递。请先关闭返工再设置条件。'),
+    locked: t(dispatchModes[from.output]?.[2]) || (from.revisions && t('此节点已开启自动返工，通过后才传递。请先关闭返工再设置条件。')),
     apply(output, kept) {
       assertScope();
       if (output !== (from.output || 'text')) from.output = output;
@@ -547,7 +549,7 @@ function connect(from, to) {
   } else {
     if (inputs.some(e => e.from === from.id)) {
       render();
-      return status('这两个节点已连接。');
+      return status(t('这两个节点已连接。'));
     }
     flow.edges.push({ from: from.id, to: to.id, includeTopic: inputs[0]?.includeTopic ?? true });
     try { layers(); } catch (err) {
@@ -558,7 +560,7 @@ function connect(from, to) {
   }
   change();
   if (from && children(from.id).length > 1 && !dispatchModes[from.output]) {
-    status('已连接多个下游。点击任一连线，可一起设置各分支的条件。');
+    status(t('已连接多个下游。点击任一连线，可一起设置各分支的条件。'));
   }
 }
 
@@ -566,7 +568,7 @@ function newNode(collector = false) {
   return {
     id: Array.from(crypto.getRandomValues(new Uint32Array(3)), n => n.toString(16)).join('-'),
     x: 0, y: 0, join: 'all', kind: collector ? 'collect' : 'agent',
-    agentId: collector ? '' : field('agent').value, task: collector ? '汇集各分支的回答' : '',
+    agentId: collector ? '' : field('agent').value, task: collector ? t('汇集各分支的回答') : '',
   };
 }
 
@@ -649,7 +651,7 @@ field('member').onchange = e => { selected.agentId = e.target.value; change(); }
 function updateOutput(output, revisions) {
   if ((output !== (selected.output || 'text') || revisions) && children(selected.id).some(e => e.when)) {
     render();
-    return status('已有条件。请点击连线一起修改输出格式与传递条件。', true);
+    return status(t('已有条件。请点击连线一起修改输出格式与传递条件。'), true);
   }
   selected.output = output;
   if (revisions) selected.revisions = revisions;
@@ -670,7 +672,7 @@ field('topic').oninput = refreshStatus;
 field('name').oninput = e => { flow.name = e.target.value; dirty = true; refreshStatus(); };
 field('task').oninput = e => {
   selected.task = e.target.value;
-  card(selected).querySelector('em').textContent = selected.task || '填写本步任务';
+  card(selected).querySelector('em').textContent = selected.task || t('填写本步任务');
   dirty = true;
   refreshStatus();
 };
@@ -749,7 +751,7 @@ canvas.onpointerup = canvas.onpointercancel = e => {
 };
 
 function mayDiscard() {
-  return !dirty || matchesDraft() || window.confirm('放弃当前画布尚未保存的修改？');
+  return !dirty || matchesDraft() || window.confirm(t('放弃当前画布尚未保存的修改？'));
 }
 
 field('extract').onclick = () => perform(() => extractDiscussion(draft => {
@@ -762,22 +764,23 @@ field('extract').onclick = () => perform(() => extractDiscussion(draft => {
 const gallery = field('gallery');
 field('gallery-close').onclick = () => gallery.close();
 field('presets').onclick = field('from-preset').onclick = () => {
-  if (!presets.length) return status('当前服务尚未加载工作流预设，请重启 Web 服务并刷新页面。', true);
+  if (!presets.length) return status(t('当前服务尚未加载工作流预设，请重启 Web 服务并刷新页面。'), true);
   const list = field('templates');
   list.replaceChildren();
-  field('gallery-note').textContent = !members.length ? '当前没有支持只读执行的成员，请先编辑讨论室成员。'
-    : '选用后，请在画布上为每个智能体节点选择执行成员。';
+  field('gallery-note').textContent = !members.length ? t('当前没有支持只读执行的成员，请先编辑讨论室成员。')
+    : t('选用后，请在画布上为每个智能体节点选择执行成员。');
   for (const preset of presets) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.preset = preset.key;
     btn.disabled = !members.length;
-    btn.innerHTML = '<strong>' + escapeAttr(preset.flow.name) + '</strong><small>≤ ' + preset.calls +
-      ' 次调用</small><span>' + escapeAttr(preset.description) + '</span>';
+    btn.innerHTML = '<strong>' + escapeAttr(t(preset.flow.name)) + '</strong><small>≤ ' + preset.calls +
+      ' ' + t('次调用') + '</small><span>' + escapeAttr(t(preset.description)) + '</span>';
     btn.onclick = () => {
       if (!mayDiscard()) return;
       gallery.close();
-      load(preset.flow, true, true);
+      load({ ...preset.flow, name: t(preset.flow.name),
+        nodes: preset.flow.nodes.map(node => ({ ...node, task: t(node.task) })) }, true, true);
       field('editor').scrollTop = 0;
       field('member').focus({ preventScroll: true });
     };
@@ -811,7 +814,7 @@ dialog.addEventListener('close', () => {
 });
 
 function assertScope() {
-  if (scope !== scopeKey()) throw new Error('讨论室已切换，请关闭工作流并重新打开。');
+  if (scope !== scopeKey()) throw new Error(t('讨论室已切换，请关闭工作流并重新打开。'));
 }
 async function post(body) {
   assertScope();
@@ -836,19 +839,19 @@ async function perform(action) {
 }
 
 async function save(copy = false) {
-  if (!flow.name.trim()) throw new Error('请先填写工作流名称。');
+  if (!flow.name.trim()) throw new Error(t('请先填写工作流名称。'));
   const missing = flow.nodes.find(n => !n.task.trim() || !canRun(n));
   if (missing) {
     selected = missing;
     render();
     reveal(missing);
-    throw new Error('请为选中节点指定可用成员并填写任务。');
+    throw new Error(t('请为选中节点指定可用成员并填写任务。'));
   }
   const data = { ...flow, iteration: readIteration(), action: 'save' };
   if (copy) {
     delete data.id;
     delete data.revision;
-    data.name = data.name.slice(0, 59) + ' 副本';
+    data.name = data.name.slice(0, 59) + t(' 副本');
   }
   const { item } = await post(data);
   items = [item, ...items.filter(w => w.id !== item.id)];
@@ -858,24 +861,24 @@ async function save(copy = false) {
   selected = findNode(oldId) || selected;
   render();
   reveal(selected);
-  status('已保存到当前工作区 · 版本 ' + item.revision);
+  status(t('已保存到当前工作区 · 版本 ') + item.revision);
 }
 field('save').onclick = () => perform(() => save());
 field('copy').onclick = () => perform(() => save(true));
 field('remove').onclick = () => {
-  if (!window.confirm('确认删除工作流「' + flow.name + '」及其未保存的修改？')) return;
+  if (!window.confirm(t('确认删除工作流「') + flow.name + t('」及其未保存的修改？'))) return;
   perform(async () => {
     await post({ action: 'remove', id: flow.id, revision: flow.revision });
     items = items.filter(w => w.id !== flow.id);
     clearLocalDraft();
     load();
-    status('工作流已删除。');
+    status(t('工作流已删除。'));
   });
 };
 field('run').onclick = () => perform(async () => {
   const topic = field('topic').value.trim();
-  if (!topic) throw new Error('请输入本次任务。');
-  if (state.isBusy || state.activeProtocol) throw new Error('当前讨论室正在运行，请等待结束后再试。');
+  if (!topic) throw new Error(t('请输入本次任务。'));
+  if (state.isBusy || state.activeProtocol) throw new Error(t('当前讨论室正在运行，请等待结束后再试。'));
   const iteration = readIteration();
   if (!confirmIteration(iteration)) return;
   if (dirty || !flow.id) await save();
@@ -885,18 +888,18 @@ field('run').onclick = () => perform(async () => {
   dialog.close();
 });
 
-export function openWorkflow() {
+export function openWorkflow(settingsOpener = null) {
   if (dialog.open || pending) return;
-  if (state.workflowProgress) return openWorkflowRun(state.workflowProgress.runId);
+  if (state.workflowProgress) return openWorkflowRun(state.workflowProgress.runId, undefined, settingsOpener);
   scope = scopeKey();
   perform(async () => {
     const result = await apiFetch('/api/workflows').catch(err => {
-      if (err.status === 404 || err.status === 405) throw new Error('当前服务尚未加载工作流，请重启 Web 服务。');
+      if (err.status === 404 || err.status === 405) throw new Error(t('当前服务尚未加载工作流，请重启 Web 服务。'));
       throw err;
     });
     assertScope();
-    if (!result?.items) throw new Error('当前服务尚未加载工作流，请重启 Web 服务。');
-    if (result.workflowVersion !== 3) throw new Error('当前服务不支持循环设置，请重启 Web 服务并刷新页面。');
+    if (!result?.items) throw new Error(t('当前服务尚未加载工作流，请重启 Web 服务。'));
+    if (result.workflowVersion !== 3) throw new Error(t('当前服务不支持循环设置，请重启 Web 服务并刷新页面。'));
     resources = { callBudget: result.callBudget, verifiers: result.verifiers };
     // A run can be acknowledged before the browser receives its first event.
     const active = state.workflowProgress || result.progress;
@@ -904,7 +907,7 @@ export function openWorkflow() {
       const launch = runMessage('workflow:call', active.runId) || result.launch;
       if (launch?.meta?.runId === active.runId) {
         state.workflowProgress = active;
-        return showWorkflowRun(active.runId, launch);
+        return showWorkflowRun(active.runId, launch, undefined, settingsOpener);
       }
     }
     ({ items, members, presets = [] } = result);
@@ -916,8 +919,9 @@ export function openWorkflow() {
     stored = readDraft();
     const draft = drafts.get(scope) || (stored && { ...stored, dirty: true, editingDraft: true });
     const item = draft?.dirty ? draft.flow : items.find(w => w.id === draft?.flow.id) || items[0];
-    options(field('agent'), members.length ? [...members.map(a => [a.id, a.name]), ['', '新增节点成员']] : [['', '无只读成员']]);
+    options(field('agent'), members.length ? [...members.map(a => [a.id, a.name]), ['', t('新增节点成员')]] : [['', t('无只读成员')]]);
     field('topic').value = draft?.topic ?? el.msgInput.value;
+    setSettingsBack(dialog, settingsOpener, () => dialog.close());
     dialog.showModal();
     load(item, draft?.dirty, false, !!draft?.editingDraft && !!stored);
   });
@@ -928,15 +932,15 @@ function runMessage(phase, id) {
 }
 
 // Always display the immutable launch snapshot, even if another tab edits or deletes the definition.
-export function openWorkflowRun(runId, preferred) {
+export function openWorkflowRun(runId, preferred, settingsOpener = null) {
   if (dialog.open || pending) return;
-  showWorkflowRun(runId, runMessage('workflow:call', runId), preferred);
+  showWorkflowRun(runId, runMessage('workflow:call', runId), preferred, settingsOpener);
 }
 
-function showWorkflowRun(runId, call, preferred) {
+function showWorkflowRun(runId, call, preferred, settingsOpener) {
   const snapshot = call?.meta?.workflow;
   if (!snapshot?.nodes?.length || !snapshot.nodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y))) {
-    return toast('此运行没有可用的画布记录。', 'error');
+    return toast(t('此运行没有可用的画布记录。'), 'error');
   }
   scope = scopeKey();
   members = snapshot.nodes.map(node => {
@@ -951,9 +955,10 @@ function showWorkflowRun(runId, call, preferred) {
   selected = findNode(preferred) || findNode(current.find(s => s.status === 'approval')?.id) ||
     findNode(current.find(s => s.status === 'running')?.id) || flow.nodes.at(-1);
   dialog.dataset.monitor = 'true';
-  field('run-name').textContent = flow.name + ' · 版本 ' + call.meta.workflowRevision;
+  field('run-name').textContent = flow.name + t(' · 版本 ') + call.meta.workflowRevision;
   field('run-name').hidden = false;
   field('monitor').hidden = false;
+  setSettingsBack(dialog, settingsOpener, () => dialog.close());
   dialog.showModal();
   drawCards();
   syncWorkflowMonitor();
@@ -981,19 +986,19 @@ export function syncWorkflowMonitor() {
     const button = card(n).querySelector('.wf-card');
     button.setAttribute('aria-pressed', String(selected === n));
     button.dataset.status = code;
-    button.querySelector('small').textContent = statuses[code] || code;
+    button.querySelector('small').textContent = t(statuses[code]) || code;
     return { n, msg, step, code };
   });
   const count = code => details.filter(d => d.code === code).length;
   const waiting = active && details.find(d => d.code === 'approval');
-  field('summary').textContent = (progress?.round ? '第 ' + progress.round + ' / ' + flow.iteration.maxRounds + ' 轮 · ' : '') +
-    '已完成 ' + count('completed') + ' / ' + flow.nodes.length +
-    (active ? '　执行中 ' + count('running') : '') + (count('failed') ? '　失败 ' + count('failed') : '') +
-    (waiting ? '　待审批 ' + count('approval') : '') + (count('skipped') ? '　跳过 ' + count('skipped') : '');
+  field('summary').textContent = (progress?.round ? t('第 ') + progress.round + ' / ' + flow.iteration.maxRounds + t(' 轮 · ') : '') +
+    t('已完成 ') + count('completed') + ' / ' + flow.nodes.length +
+    (active ? t('　执行中 ') + count('running') : '') + (count('failed') ? t('　失败 ') + count('failed') : '') +
+    (waiting ? t('　待审批 ') + count('approval') : '') + (count('skipped') ? t('　跳过 ') + count('skipped') : '');
   const { n, msg, step, code } = details.find(d => d.n === selected);
   field('next-approval').hidden = !waiting || code === 'approval';
   if (waiting) {
-    field('next-approval').textContent = '查看节点 ' + (flow.nodes.indexOf(waiting.n) + 1) + ' 的待审批交付';
+    field('next-approval').textContent = t('查看节点 ') + (flow.nodes.indexOf(waiting.n) + 1) + t(' 的待审批交付');
     field('next-approval').onclick = () => {
       selected = waiting.n;
       reveal(selected);
@@ -1007,38 +1012,38 @@ export function syncWorkflowMonitor() {
   const draft = n.revisions && msg && replies.find(r => r.seq === msg.meta.parentSeqs?.[0]);
   const routes = inputs.filter(e => e.when).map(e => stepName(findNode(e.from)) + ' · ' + ruleLabel(e.when));
   const parts = [
-    stepName(n) + ' · ' + statuses[code] + (step?.attempt > 1 ? ' · 第 ' + step.attempt + (progress?.round ? ' 次交付' : ' 轮') : ''),
+    stepName(n) + ' · ' + t(statuses[code]) + (step?.attempt > 1 ? t(' · 第 ') + step.attempt + (progress?.round ? t(' 次交付') : t(' 轮')) : ''),
     n.task,
-    routes.length && '接收条件 · ' + routes.join('、'),
-    step?.decision && '评审决策 · ' + decisions[step.decision],
-    step?.targets && !step.targets.length && '没有命中任何连线',
-    step?.targets?.length && (dispatchModes[n.output] ? '分派去向 · ' : '命中连线 · ') + step.targets.map(id => {
+    routes.length && t('接收条件 · ') + routes.join('、'),
+    step?.decision && t('评审决策 · ') + t(decisions[step.decision]),
+    step?.targets && !step.targets.length && t('没有命中任何连线'),
+    step?.targets?.length && (dispatchModes[n.output] ? t('分派去向 · ') : t('命中连线 · ')) + step.targets.map(id => {
       const target = findNode(id);
-      return target.kind === 'collect' ? '自行交付' : (flow.nodes.indexOf(target) + 1) + ' · ' + stepName(target);
+      return target.kind === 'collect' ? t('自行交付') : (flow.nodes.indexOf(target) + 1) + ' · ' + stepName(target);
     }).join('、'),
-    step?.approved && '已获人工批准',
-    inputs.length > 1 && '汇聚条件 · ' + joinName(n),
-    inputs.length && '已采用上游 · ' + (used.join('、') || '暂无'),
+    step?.approved && t('已获人工批准'),
+    inputs.length > 1 && t('汇聚条件 · ') + joinName(n),
+    inputs.length && t('已采用上游 · ') + (used.join('、') || t('暂无')),
     step?.reason,
-    live && !msg && live.text && '正在生成\n' + live.text,
-    msg && '回答 #' + msg.seq + (msg.meta.durationMs ? ' · ' + (msg.meta.durationMs / 1000).toFixed(1) + ' 秒' : ''),
+    live && !msg && live.text && t('正在生成\n') + live.text,
+    msg && t('回答 #') + msg.seq + (msg.meta.durationMs ? ' · ' + (msg.meta.durationMs / 1000).toFixed(1) + t(' 秒') : ''),
     msg?.content,
-    draft && '受评稿 #' + draft.seq + '\n' + draft.content,
+    draft && t('受评稿 #') + draft.seq + '\n' + draft.content,
   ].filter(Boolean);
   const text = parts.join('\n\n');
   if (panel.textContent !== text) panel.textContent = text;
   field('gate').hidden = !active || code !== 'approval' || !msg;
   if (!field('gate').hidden) {
     const target = { action: 'decide', runId: monitorId, round: progress.round, nodeId: n.id, attempt: step.attempt };
-    field('gate-name').textContent = '审批节点 ' + (flow.nodes.indexOf(n) + 1) + ' · 第 ' + step.attempt + ' 次交付 #' + msg.seq;
+    field('gate-name').textContent = t('审批节点 ') + (flow.nodes.indexOf(n) + 1) + t(' · 第 ') + step.attempt + t(' 次交付 #') + msg.seq;
     field('approve').onclick = () => perform(() => post({ ...target, approved: true }));
     field('reject').onclick = () => {
-      if (window.confirm('拒绝交付 #' + msg.seq + ' 并中止整个工作流？')) perform(() => post({ ...target, approved: false }));
+      if (window.confirm(t('拒绝交付 #') + msg.seq + t(' 并中止整个工作流？'))) perform(() => post({ ...target, approved: false }));
     };
   }
   field('stop').hidden = !running;
-  status(end?.content || (waiting ? '等待人工审批。请查看待审批节点的交付，拒绝将中止整个工作流。'
-    : running ? '运行中 · 点击节点查看输入来源和交付。关闭运行图后任务会继续。' : '未找到完整的运行记录。'));
+  status(end?.content || (waiting ? t('等待人工审批。请查看待审批节点的交付，拒绝将中止整个工作流。')
+    : running ? t('运行中 · 点击节点查看输入来源和交付。关闭运行图后任务会继续。') : t('未找到完整的运行记录。')));
 }
 
 let previewTimer;

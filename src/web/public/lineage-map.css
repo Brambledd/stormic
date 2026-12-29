@@ -43,7 +43,7 @@
   padding: 0 4px;
   border-radius: 999px;
   background: var(--accent-sky);
-  color: #fff;
+  color: var(--on-ink);
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
@@ -344,7 +344,7 @@
 
 .ln-badge-cur {
   background: var(--accent-sky);
-  color: #fff;
+  color: var(--on-ink);
 }
 
 .ln-badge-src {
@@ -354,7 +354,7 @@
 
 .ln-badge-run {
   background: rgba(196, 128, 36, 0.16);
-  color: #995f10;
+  color: light-dark(#995f10, #e2b77b);
 }
 
 .ln-badge-missing {
@@ -479,7 +479,7 @@
 }
 
 .lineage-dock-warn {
-  color: #9a6012;
+  color: light-dark(#9a6012, #e2b77b);
   font-size: 12px;
 }
 
@@ -618,7 +618,7 @@
   border-radius: 9px;
   border: none;
   background: var(--accent-ink);
-  color: #fff;
+  color: var(--on-ink);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;

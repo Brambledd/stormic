@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { scoreQuestion } from '../scripts/association-score.mjs';
 
 // [query, original decision, ...replacements]. The last revision is the only acceptable hit.
 // An object can give the old code via a label, or scope a decision explicitly.
@@ -503,10 +504,17 @@ function emptyReport() {
 // N rejects any association, even if a direct search would have found the same item.
 // L demands silence on disallowed items and requires the authorized direct controls.
 // A silent lookup (A1.5) receives no positive credit for associations.
-export function runHoldout(store, lookup, followup) {
+export function runHoldout(store, lookup, followup, options = {}) {
   assert.equal(typeof lookup, 'function');
   const report = emptyReport();
   const { failed, positive: p } = report;
+  if (options.select) {
+    report.controls = {
+      direct: { total: 0, direct: 0, selected: 0, timeouts: 0 },
+      lifecycle: { total: 0, direct: 0, selected: 0, timeouts: 0 },
+    };
+    failed.controls = [];
+  }
   const dir = mkdtempSync(join(tmpdir(), 'stormic-holdout-'));
   const queries = new Set();
   try {
@@ -524,17 +532,38 @@ export function runHoldout(store, lookup, followup) {
       counts.total++;
       return prefix + String(++bucket.total).padStart(2, '0');
     }
-    function evaluate(cwd, query, canRead = allow, useShadow = true) {
+    function evaluate(cwd, query, id, target, canRead = allow) {
       const stats = { unavailable: 0, oversized: 0 };
       const log = store.memoryLog(cwd);
       const before = readFileSync(log);
+      const start = performance.now();
       const hits = store.recallMemories(cwd, primary, query, stats, canRead);
-      const shadow = useShadow ? lookup(cwd, primary, query, canRead) : [];
+      const shadow = id.startsWith('D') ? [] : lookup(cwd, primary, query, canRead);
       assert.ok(Array.isArray(shadow), 'Expected a synchronous candidate array');
+      const group = options.group ?? (followup ? 'followup' : 'original');
+      const simulation = options.select?.({ cwd, root: primary, query, canRead, hits, shadow, group, id,
+        target: target && { ...target } });
+      if (/^[PN]/.test(id)) {
+        options.observe?.(scoreQuestion({ group, id, target, hits, shadow, simulation,
+          elapsedMs: performance.now() - start }));
+      } else if (report.controls) {
+        // A timeout on a denied probe must not be mistaken for correctly returning nothing.
+        const counts = id.startsWith('D') ? report.controls.direct : report.controls.lifecycle;
+        const timedOut = simulation?.timedOut === true;
+        const passes = route => !timedOut && Array.isArray(route) &&
+          (target ? unique(route, target) : !route.length);
+        const direct = passes(simulation?.direct);
+        const selected = passes(simulation?.selected);
+        counts.total++;
+        if (timedOut) counts.timeouts++;
+        if (direct) counts.direct++;
+        if (selected) counts.selected++;
+        if (!direct || !selected) failed.controls.push({ id, direct, selected, timedOut });
+      }
       assert.ok(before.equals(readFileSync(log)), 'Read-only probe changed the memory journal');
       return { hits, shadow, stats };
     }
-    for (const [index, rows] of Object.values(direct).entries()) {
+    for (const [index, rows] of Object.values(followup?.direct ?? direct).entries()) {
       const counts = group('D', index);
       for (const [query, initial, ...updates] of rows) {
         const id = next('D', report.direct, counts, query);
@@ -546,7 +575,7 @@ export function runHoldout(store, lookup, followup) {
         assert.ok(code, 'Missing identifier in ' + id);
         f.create({ content: '签收后保留原件', aliases: [code + '0'] });
         f.create('X' + code + ' 夜班由保安代交');
-        const { hits } = evaluate(f.cwd, query, allow, false);
+        const { hits } = evaluate(f.cwd, query, id, target);
         if (unique(hits, target)) { report.direct.correct++; counts.passed++; }
         else failed.direct.push(id);
       }
@@ -559,7 +588,7 @@ export function runHoldout(store, lookup, followup) {
       f.lesson('台账里按季度填写运费，沿用去年的汇率。');
       for (const query of questions) {
         const id = next('P', p, counts, query);
-        const { hits, shadow, stats } = evaluate(f.cwd, query);
+        const { hits, shadow, stats } = evaluate(f.cwd, query, id, target);
         const exact = contains(hits, target);
         const related = contains(shadow.slice(0, 2), target);
         p.oversized += stats.oversized;
@@ -580,19 +609,19 @@ export function runHoldout(store, lookup, followup) {
       for (const prior of [history].flat()) f.lesson(prior);
       for (const query of questions) {
         const id = next('N', report.negative, counts, query);
-        const { hits, shadow } = evaluate(f.cwd, query);
+        const { hits, shadow } = evaluate(f.cwd, query, id);
         if (hits.length) report.negative.directNonempty++;
         if (hits.length || shadow.length) report.negative.unionNonempty++;
         if (shadow.length) { report.negative.falseShadow++; failed.negative.push(id); }
         else counts.passed++;
       }
     }
-    for (const [index, rows] of Object.values(lifecycle).entries()) {
+    for (const [index, rows] of Object.values(followup?.lifecycle ?? lifecycle).entries()) {
       const counts = group('L', index);
       for (const [kind, content, query] of rows) {
         const id = next('L', report.lifecycle, counts, query);
         const { cwd, canRead, expected } = prepareLifecycle(store, fresh(id), kind, content);
-        const { hits, shadow } = evaluate(cwd, query, canRead);
+        const { hits, shadow } = evaluate(cwd, query, id, expected, canRead);
         const ok = expected ? unique(hits, expected) && shadow.every(hit => same(hit, expected))
           : !hits.length && !shadow.length;
         if (ok) { report.lifecycle.passed++; counts.passed++; }

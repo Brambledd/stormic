@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { apiFetch, el, scopeKey, state, toast } from './state.js';
 import { appendDraft, locateMessage, visitRoom, setComposerQuote } from './composer.js';
 import { crossRoomQuote } from './room-mail.js';
@@ -62,12 +63,12 @@ function show(result, buildCard, closeMobile) {
   list.replaceChildren();
   const words = result.query.toLowerCase().split(/\s+/);
   const heading = name => list.append(element('h3', name, 'session-results-title'));
-  if (result.sessions.length) heading('讨论室');
+  if (result.sessions.length) heading(t('讨论室'));
   for (const s of result.sessions) {
     const session = state.sessions.find(item => item.id === s.id) ?? s;
     list.append(buildCard(session, { isActive: s.id === state.sessionId }));
   }
-  if (result.messages.length) heading('消息正文');
+  if (result.messages.length) heading(t('消息正文'));
   for (const hit of result.messages) {
     const same = hit.sessionId === state.sessionId;
     const row = element('div', '', 'session-result');
@@ -84,18 +85,18 @@ function show(result, buildCard, closeMobile) {
     row.append(open);
     // Local user messages support excerpts only. Keep full quotes on the verified server path.
     const excerptOnly = same && hit.role === 'user';
-    const quote = element('button', excerptOnly ? '引用片段' : '引用', 'search-act');
+    const quote = element('button', excerptOnly ? t('引用片段') : t('引用'), 'search-act');
     quote.type = 'button';
-    quote.title = excerptOnly ? '将命中片段引用到当前讨论室' : '将整条消息引用到当前讨论室';
+    quote.title = excerptOnly ? t('将命中片段引用到当前讨论室') : t('将整条消息引用到当前讨论室');
     quote.onclick = () => {
-      if (state.strictBlind) return toast('严格盲发期间暂停引用。');
+      if (state.strictBlind) return toast(t('严格盲发期间暂停引用。'));
       const ref = { seq: hit.seq, senderName: hit.senderName, excerpt: hit.snippet,
         ...(excerptOnly ? { senderId: hit.senderId } : { kind: 'full', messageId: hit.messageId }) };
       if (setComposerQuote(same ? ref : crossRoomQuote(ref, hit.sessionId, hit.sessionTitle))) closeMobile();
     };
     row.append(quote);
     if (hit.hasLineage) {
-      const map = element('button', '地图', 'search-act');
+      const map = element('button', t('地图'), 'search-act');
       map.type = 'button';
       map.onclick = () => {
         const focus = () => openLineageMap({ focusSessionId: hit.sessionId });
@@ -106,17 +107,17 @@ function show(result, buildCard, closeMobile) {
     }
     list.append(row);
   }
-  if (result.memories.length) heading('项目记忆');
+  if (result.memories.length) heading(t('项目记忆'));
   for (const m of result.memories) {
     const entry = element('button', '', 'search-open session-result');
     entry.type = 'button';
-    entry.title = '追加到当前草稿';
+    entry.title = t('追加到当前草稿');
     highlight(entry, m.content, words);
     entry.onclick = () => { closeMobile(); appendDraft(m.content); };
     list.append(entry);
   }
-  if (result.truncated) heading('仅显示部分结果，请缩小搜索范围');
-  else if (!list.childElementCount) heading('当前工作区没有匹配结果');
+  if (result.truncated) heading(t('仅显示部分结果，请缩小搜索范围'));
+  else if (!list.childElementCount) heading(t('当前工作区没有匹配结果'));
 }
 
 export function searchSessions(buildCard, closeMobile) {
@@ -134,7 +135,7 @@ export function searchSessions(buildCard, closeMobile) {
   const valid = () => !controller.signal.aborted && lastKey === key && !state.strictBlind &&
     scopeKey() === scope && state.epoch === epoch &&
     query === state.sessionFilter.trim().slice(0, 160);
-  el.sessionList.replaceChildren(element('div', '正在搜索当前工作区…', 'session-results-title'));
+  el.sessionList.replaceChildren(element('div', t('正在搜索当前工作区…'), 'session-results-title'));
   timer = setTimeout(async () => {
     try {
       const result = await apiFetch('/api/sessions/search?q=' + encodeURIComponent(query), { signal: controller.signal });

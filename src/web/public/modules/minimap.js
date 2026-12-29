@@ -1,3 +1,4 @@
+import { t as uiText } from './i18n.js';
 import { escapeAttr, formatTime, state } from './state.js';
 import { resolveAgentVisual } from './visuals.js';
 
@@ -212,7 +213,7 @@ class TimelineMinimap {
       })
       .join('');
     this.liveDotsEl.innerHTML = dots;
-    this.liveDotsEl.title = `${count} 个节点正在生成，点击跳回实时输出`;
+    this.liveDotsEl.title = `${count} ${uiText('个节点正在生成，点击跳回实时输出')}`;
     this.liveDotsEl.setAttribute('aria-label', this.liveDotsEl.title);
     this.liveDotsEl.classList.remove('hidden');
   }
@@ -259,7 +260,7 @@ class TimelineMinimap {
           kind: 'phase',
           seq: null,
           senderId: 'system',
-          senderName: '阶段标记',
+          senderName: uiText('阶段标记'),
           color: '#476e60',
           time: '',
           snippet: node.textContent.replace(/^▸\s*/, '').trim().slice(0, 80),
@@ -277,10 +278,10 @@ class TimelineMinimap {
           kind: 'vote',
           seq: null,
           senderId: 'system',
-          senderName: '投票结果',
+          senderName: uiText('投票结果'),
           color: '#755e44',
           time: '',
-          snippet: node.querySelector('.vote-title')?.textContent?.trim().slice(0, 80) || '投票结果',
+          snippet: node.querySelector('.vote-title')?.textContent?.trim().slice(0, 80) || uiText('投票结果'),
           isFailed: false,
           domTop,
           domHeight,
@@ -321,7 +322,7 @@ class TimelineMinimap {
         senderName: visual.name,
         color: isVoteMsg ? '#755e44' : visual.color,
         time: msg?.timestamp ? formatTime(msg.timestamp) : '',
-        snippet: rawText.slice(0, 80) || (isVoteMsg ? '投票结果' : ''),
+        snippet: rawText.slice(0, 80) || (isVoteMsg ? uiText('投票结果') : ''),
         isFailed,
         domTop,
         domHeight,
@@ -577,13 +578,13 @@ class TimelineMinimap {
           </span>
           <span class="mm-tip-meta">${escapeAttr(meta)}</span>
         </div>
-        <div class="mm-tip-body">${escapeAttr(exact.snippet || '（空消息）')}</div>
+        <div class="mm-tip-body">${escapeAttr(exact.snippet || uiText('（空消息）'))}</div>
       `;
     } else {
       const shown = hits.slice(0, 6);
       const rows = shown
         .map((it, idx) => {
-          const seqLabel = it.seq != null ? `#${String(it.seq).padStart(3, '0')}` : '阶段';
+          const seqLabel = it.seq != null ? `#${String(it.seq).padStart(3, '0')}` : uiText('阶段');
           return `
             <button type="button" class="mm-tip-item" data-mm-idx="${idx}">
               <span class="mm-tip-dot" style="background:${it.color}"></span>
@@ -594,8 +595,8 @@ class TimelineMinimap {
           `;
         })
         .join('');
-      const moreHtml = hits.length > shown.length ? `<div class="mm-tip-more">还有 ${hits.length - shown.length} 条</div>` : '';
-      this.tooltipEl.innerHTML = `<div class="mm-tip-cluster-title">局部消息 (${hits.length}) · 点击定位</div>${rows}${moreHtml}`;
+      const moreHtml = hits.length > shown.length ? `<div class="mm-tip-more">${uiText('还有')} ${hits.length - shown.length}${uiText('条')}</div>` : '';
+      this.tooltipEl.innerHTML = `<div class="mm-tip-cluster-title">${uiText('局部消息 (')}${hits.length}${uiText(') · 点击定位')}</div>${rows}${moreHtml}`;
       this.tooltipEl.querySelectorAll('[data-mm-idx]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();

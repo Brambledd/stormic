@@ -5,6 +5,15 @@ import { createDefaultAdapters, PROVIDER_TEMPLATES } from '../src/adapters/regis
 import { sanitizeAgentForClient } from '../src/core/config.js';
 import type { AdapterInvokeRequest } from '../src/core/types.js';
 
+it('tracks DSH headless cache and reasoning fields once, preserving partial usage', () => {
+  const run = new DshRun();
+  run.accept({ type: 'status', phase: 'step_end', usage: { inputTokens: 5, outputTokens: 3,
+    cacheReadTokens: 30, cacheWriteTokens: 2, reasoningTokens: 2 } });
+  run.accept({ type: 'status', phase: 'step_end' });
+  expect(run.finish(null,'',true)).toMatchObject([{type:'done',usage:{totalTokens:40, cacheAccounting:'separate',
+    cachedInputTokens:30, cacheCreationTokens:2, thinkingTokens:2, quality:'partial'}}]);
+});
+
 const req: AdapterInvokeRequest = {
   agent: { id: 'dsh', name: 'DSH', adapter: 'dsh', enabled: true, role: '', aliases: [],
     model: 'custom', apiBaseUrl: 'https://example.org/v1/', apiKey: 'secret-key' },
@@ -52,7 +61,7 @@ it('keeps the final answer once and sums step usage across a stop continuation',
   run.accept({ type: 'status', phase: 'turn_end', reason: { kind: 'completed' } });
   run.accept({ type: 'final', text });
   expect(run.finish(0, '', false)).toEqual([{ type: 'text_delta', text },
-    { type: 'done', exitCode: 0, usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14 } }]);
+    { type: 'done', exitCode: 0, usage: { cacheAccounting: 'unknown', inputTokens: 10, outputTokens: 4, totalTokens: 14 } }]);
 });
 
 it('rejects incomplete or failed streams even when they include final text', () => {

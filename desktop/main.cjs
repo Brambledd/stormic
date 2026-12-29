@@ -1,7 +1,7 @@
 const { app, BrowserWindow, dialog, session, ipcMain, shell } = require('electron');
 const { pathToFileURL } = require('node:url');
 const { fork } = require('node:child_process');
-const { existsSync, mkdirSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 
 // Electron derives userData from productName. Keep the previous profile on upgrade.
@@ -21,12 +21,16 @@ let connecting = false;
 let linuxWindow;
 let linuxService;
 
+function label(zh, en) {
+  return loadAppearance().language === 'en' ? en : zh;
+}
+
 function finish(error) {
   if (exiting) return;
   exiting = true;
   if (backend?.connected) backend.disconnect();
   linuxService?.stop();
-  if (error) dialog.showErrorBox('Stormic 无法运行', error);
+  if (error) dialog.showErrorBox(label('Stormic 无法运行', 'Stormic cannot start'), error);
   app.exit(error ? 1 : 0);
 }
 
@@ -41,7 +45,30 @@ function requestClose(event) {
   else finish();
 }
 
+
+function preferencePath() {
+  return join(app.getPath('userData'), 'appearance.json');
+}
+
+function loadAppearance() {
+  try {
+    const { language, theme } = JSON.parse(readFileSync(preferencePath(), 'utf8'));
+    return { language: language === 'en' ? 'en' : 'zh-CN', theme: theme === 'dark' ? 'dark' : 'light' };
+  } catch {
+    return { language: 'zh-CN', theme: 'light' };
+  }
+}
+
+ipcMain.on('save-appearance', (event, language, theme) => {
+  if (!fromWindow(event, window) && !fromWindow(event, linuxWindow)) return;
+  if (!['en', 'zh-CN'].includes(language) || !['light', 'dark'].includes(theme)) return;
+  try {
+    writeFileSync(preferencePath(), JSON.stringify({ language, theme }), 'utf8');
+  } catch { /* Keep the selection in this window if the profile is read-only. */ }
+});
+
 function createWindow(url, token, distro) {
+  const prefs = loadAppearance();
   const isolated = session.fromPartition(distro ? 'brainstormic-wsl-' + distro : 'brainstormic-room');
   isolated.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
   isolated.setPermissionCheckHandler(() => false);
@@ -57,11 +84,14 @@ function createWindow(url, token, distro) {
   const win = new BrowserWindow({
     ...(distro && { parent: window, modal: true }),
     width: 1400, height: 920, minWidth: 760, minHeight: 560,
-    title: 'Stormic', backgroundColor: '#fafaf9', show: false,
+    title: 'Stormic', backgroundColor: prefs.theme === 'dark' ? '#16181c' : '#fafaf9', show: false,
     webPreferences: {
       session: isolated, sandbox: true, contextIsolation: true, nodeIntegration: false,
       preload: join(__dirname, 'preload.cjs'),
-      additionalArguments: distro ? ['--brainstormic-wsl=' + distro] : [],
+      additionalArguments: [
+        '--stormic-lang=' + prefs.language, '--stormic-theme=' + prefs.theme,
+        ...(distro ? ['--brainstormic-wsl=' + distro] : []),
+      ],
       webviewTag: false, devTools: !app.isPackaged,
     },
   });
@@ -95,13 +125,13 @@ function checkWindowsIdle() {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       backend.off('message', receive);
-      reject(Error('无法确认 Windows 任务状态，请稍后重试。'));
+      reject(Error(label('无法确认 Windows 任务状态，请稍后重试。', 'Cannot check Windows tasks. Try again later.')));
     }, 5000);
     function receive(message) {
       if (message.type !== 'wsl-check') return;
       clearTimeout(timer);
       backend.off('message', receive);
-      if (message.busy) reject(Error('请先等待 Windows 任务结束或停止任务，再连接 WSL。'));
+      if (message.busy) reject(Error(label('请先等待 Windows 任务结束或停止任务，再连接 WSL。', 'Wait for Windows tasks to finish or stop them before connecting to WSL.')));
       else resolve();
     }
     backend.on('message', receive);
@@ -111,7 +141,7 @@ function checkWindowsIdle() {
 
 function bindEnvironments(entry, { listDistros, startWsl }) {
   ipcMain.handle('list-wsl', async event => {
-    if (!fromWindow(event, window) || linuxWindow || closing) return { error: '当前无法列出发行版。' };
+    if (!fromWindow(event, window) || linuxWindow || closing) return { error: label('当前无法列出发行版。', 'Distributions unavailable.') };
     try {
       return { names: await listDistros() };
     } catch (error) {
@@ -122,7 +152,7 @@ function bindEnvironments(entry, { listDistros, startWsl }) {
     if (fromWindow(event, linuxWindow)) linuxWindow.close();
   });
   ipcMain.handle('connect-wsl', async (event, name) => {
-    if (!fromWindow(event, window) || connecting || linuxWindow || closing) return { error: '当前无法切换环境。' };
+    if (!fromWindow(event, window) || connecting || linuxWindow || closing) return { error: label('当前无法切换环境。', 'Cannot switch environments now.') };
     connecting = true;
     window.setEnabled(false);
     let returning = false;
@@ -131,7 +161,7 @@ function bindEnvironments(entry, { listDistros, startWsl }) {
       linuxService = await startWsl(name, entry, () => {
         returning = false;
         void dialog.showMessageBox(linuxWindow, {
-          message: '请先停止讨论或等待 WSL 任务完成，再返回 Windows。', buttons: ['继续使用 WSL'],
+          message: label('请先停止讨论或等待 WSL 任务完成，再返回 Windows。', 'Stop the discussion or wait for WSL tasks before returning to Windows.'), buttons: [label('继续使用 WSL', 'Stay in WSL')],
         });
       }, code => {
         linuxWindow?.destroy();
@@ -140,7 +170,7 @@ function bindEnvironments(entry, { listDistros, startWsl }) {
         window.setEnabled(true);
         window.focus();
         if (!connecting && (!returning || code !== 0)) {
-          void dialog.showMessageBox(window, { message: 'WSL 连接中断，已返回 Windows。请检查发行版后重新连接。' });
+          void dialog.showMessageBox(window, { message: label('WSL 连接中断，已返回 Windows。请检查发行版后重新连接。', 'WSL disconnected. Returned to Windows. Check your distribution before reconnecting.') });
         }
       });
       const win = linuxWindow = createWindow(linuxService.url, linuxService.token, name);
@@ -179,12 +209,12 @@ async function start() {
     cwd, env, execPath: join(dir, 'runtime', 'node.exe'), execArgv: [],
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
   });
-  const timeout = setTimeout(() => finish('本地服务启动超时，请重新打开应用。'), 30000);
+  const timeout = setTimeout(() => finish(label('本地服务启动超时，请重新打开应用。', 'Local server startup timed out. Reopen Stormic.')), 30000);
   backend.on('error', error => finish(error.message));
   backend.on('exit', code => {
     clearTimeout(timeout);
     finish(closing && code === 0 ? undefined :
-      '本地服务意外退出，请检查应用文件和用户配置。\n' + app.getPath('userData'));
+      label('本地服务意外退出，请检查应用文件和用户配置。\n', 'Local server exited unexpectedly. Check the application files and your configuration.\n') + app.getPath('userData'));
   });
   backend.on('message', async message => {
     if (message.type === 'ready') {
@@ -197,13 +227,13 @@ async function start() {
     } else if (message.type === 'busy') {
       closing = false;
       await dialog.showMessageBox(window, {
-        type: 'info', buttons: ['返回讨论室'], title: '仍有任务在运行',
-        message: '请先停止讨论或等待文件操作完成，再退出 Stormic。',
+        type: 'info', buttons: [label('返回讨论室', 'Back to room')], title: label('仍有任务在运行', 'Tasks still running'),
+        message: label('请先停止讨论或等待文件操作完成，再退出 Stormic。', 'Stop the discussion or wait for file operations before quitting Stormic.'),
       });
     } else if (message.type === 'pick' && !closing) {
       try {
         const result = await dialog.showOpenDialog(window, {
-          title: '选择工作区文件夹', properties: ['openDirectory'],
+          title: label('选择工作区文件夹', 'Choose workspace folder'), properties: ['openDirectory'],
         });
         if (backend.connected) backend.send({ type: 'folder', id: message.id, path: result.filePaths[0] ?? null });
       } catch {
@@ -213,12 +243,12 @@ async function start() {
       try {
         const filters = process.platform === 'win32'
           ? [
-              { name: 'CLI 可执行文件', extensions: ['exe', 'cmd', 'bat', 'mjs', 'cjs', 'js'] },
-              { name: '所有文件', extensions: ['*'] },
+              { name: label('CLI 可执行文件', 'CLI executable'), extensions: ['exe', 'cmd', 'bat', 'mjs', 'cjs', 'js'] },
+              { name: label('所有文件', 'All files'), extensions: ['*'] },
             ]
           : undefined;
         const result = await dialog.showOpenDialog(window, {
-          title: '选择本地 CLI 可执行文件',
+          title: label('选择本地 CLI 可执行文件', 'Choose a local CLI executable'),
           properties: ['openFile'],
           ...(filters ? { filters } : {}),
         });

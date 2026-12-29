@@ -67,6 +67,7 @@ export class PhoneAccess {
     const files = new Map([
       ['/', readFileSync(join(publicDir, 'phone.html'))],
       ['/phone.js', readFileSync(join(publicDir, 'phone.js'))],
+      ['/modules/i18n.js', readFileSync(join(publicDir, 'modules/i18n.js'))],
       ['/qr.js', readFileSync(join(publicDir, 'vendor/uqr/uqr-0.1.2.js'))],
     ]);
     let authority = '';

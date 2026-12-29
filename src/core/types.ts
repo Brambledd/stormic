@@ -118,7 +118,15 @@ export interface BrainstormConfig {
   nativeContextDedup?: boolean;
   goalMemoryMode?: 'off' | 'lead';
   associationMode?: 'off' | 'shadow';
-  contextPolicy?: { dynamicBudget?: boolean; autoHandoff?: boolean; autoRecall?: boolean; reserveTokens?: number };
+  contextPolicy?: {
+    dynamicBudget?: boolean;
+    autoHandoff?: boolean;
+    autoRecall?: boolean;
+    autoCompact?: boolean;
+    autoCompactIdleMs?: number;
+    autoCompactMaxCalls?: number;
+    reserveTokens?: number;
+  };
   /** Max agent turns dispatched within a single wave (0 = unlimited). */
   maxTurnsPerWave?: number;
   /** Max cumulative tokens consumed within a single wave (0 = unlimited). */
@@ -209,6 +217,10 @@ export interface Message {
 }
 
 export interface TokenUsage {
+  /** Whether input includes cache reads and creation. Missing on legacy records. */
+  readonly cacheAccounting?: 'included' | 'separate' | 'unknown';
+  readonly cacheCreationTokens?: number;
+  readonly quality?: 'reported' | 'partial';
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   readonly cachedInputTokens?: number;
@@ -228,6 +240,7 @@ export interface ModelTokenBreakdown {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cachedInputTokens: number;
+  readonly cacheHitRate?: number | null;
   readonly thinkingTokens: number;
   readonly totalTokens: number;
   readonly durationMs: number;
@@ -683,7 +696,13 @@ export type RoomEvent =
   | { readonly type: 'vote_result'; readonly result: VoteResult }
   | { readonly type: 'verify_result'; readonly report: VerificationReport }
   | { readonly type: 'verify_stale'; readonly messageIds: readonly string[]; readonly reason?: string }
-  | { readonly type: 'session_compacted'; readonly compaction: SessionCompaction }
+  | {
+      readonly type: 'session_compacted';
+      readonly compaction: SessionCompaction;
+      readonly preservedBindings?: boolean;
+      readonly resetAgentIds?: readonly string[];
+    }
+  | { readonly type: 'context_health'; readonly health: RoomContextHealth }
   | { readonly type: 'ledger_update'; readonly ledger: DecisionLedger | null }
   | {
       readonly type: 'inbox_queued';
@@ -780,6 +799,8 @@ export interface AgentSessionSlot {
   lastCumulativeUsage?: TokenUsage;
   /** Confirmed static prompt section delivery state for native session deduplication. */
   staticDelivery?: StaticDeliveryRecord;
+  /** User-queued structured handoff to execute on this member's next eligible turn. */
+  pendingHandoff?: boolean;
 }
 
 export interface AgentRuntimeState extends AgentSessionSlot {
@@ -870,6 +891,70 @@ export interface SessionCompaction {
   readonly summary: string;
   readonly coveredMessageCount: number;
   readonly sourceAgentId?: string;
+  /** When true, healthy member native bindings are preserved instead of cleared on commit/replay. */
+  readonly preserveBindings?: boolean;
+  /** Exact agent IDs whose bindings were reset along with a decoupled compaction commit. */
+  readonly resetAgentIds?: readonly string[];
+}
+
+export type ContextTelemetryConfidence = 'measured' | 'estimated' | 'unknown';
+export type ContextGapKind = 'omitted' | 'truncated' | 'summarized';
+
+export interface AgentContextGapRange {
+  readonly start: number;
+  readonly end: number;
+  readonly kind: ContextGapKind;
+  readonly recallable: boolean;
+}
+
+export interface AgentContextHealth {
+  readonly agentId: string;
+  readonly agentName: string;
+  readonly slot: 'primary' | 'observer';
+  readonly bound: boolean;
+  readonly windowTokens?: number;
+  readonly usedTokens?: number;
+  readonly usageRatio?: number;
+  readonly confidence: ContextTelemetryConfidence;
+  readonly sampledAt?: number;
+  readonly cumulativeTokens: number;
+  readonly lastSeenSeq: number;
+  readonly gapCount: number;
+  readonly recallableGapCount: number;
+  readonly summarizedGapCount: number;
+  readonly gapRanges: readonly AgentContextGapRange[];
+  readonly pendingHandoff: boolean;
+  readonly autoHandoffImminent: boolean;
+  readonly canHandoff: boolean;
+  readonly needsAttention: boolean;
+}
+
+export interface RoomHistoryHealth {
+  readonly totalMessages: number;
+  readonly uncompactedMessages: number;
+  readonly uncompactedChars: number;
+  readonly historyBudgetChars: number;
+  readonly budgetUsageRatio: number;
+  readonly lastCompactedSeq: number;
+  readonly coveredMessageCount: number;
+  readonly projectedDropped: number;
+  readonly projectedTruncated: number;
+  readonly recentCompleteTurns: number;
+  readonly unfinishedDraft?: string;
+  readonly maintenanceRunning: boolean;
+  readonly autoCompactEnabled: boolean;
+  readonly autoCompactPausedReason?: string;
+  readonly needsCompaction: boolean;
+}
+
+export interface RoomContextHealth {
+  readonly computedAt: number;
+  readonly history: RoomHistoryHealth;
+  readonly agents: readonly AgentContextHealth[];
+  readonly needsAttention: boolean;
+  readonly attentionReason?: 'window' | 'history' | 'gaps' | 'unfinished';
+  readonly attentionPercent?: number;
+  readonly attentionCount?: number;
 }
 
 export interface SessionRecord {

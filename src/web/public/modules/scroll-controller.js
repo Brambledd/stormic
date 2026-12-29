@@ -1,3 +1,4 @@
+import { isEnglish } from './i18n.js';
 import { resolveAgentVisual } from './visuals.js';
 
 const BOTTOM_THRESHOLD_PX = 48;
@@ -143,7 +144,7 @@ class ScrollController {
     const dotsHtml = this.unreadSenders
       .map((s) => `<span class="unread-dot" style="background:${s.color}"></span>`)
       .join('');
-    this.pillEl.innerHTML = `<span class="unread-arrow">↓</span><span>${this.unreadCount} 条新消息</span>${dotsHtml ? `<span class="unread-dots">${dotsHtml}</span>` : ''}`;
+    this.pillEl.innerHTML = `<span class="unread-arrow">↓</span><span>${this.unreadCount} ${isEnglish() ? (this.unreadCount === 1 ? 'new message' : 'new messages') : '条新消息'}</span>${dotsHtml ? `<span class="unread-dots">${dotsHtml}</span>` : ''}`;
     this.pillEl.classList.remove('hidden');
   }
 

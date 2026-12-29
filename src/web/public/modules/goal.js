@@ -1,4 +1,5 @@
-import { apiFetch, el, escapeAttr, getRoomAgents, state, storagePrefix, toast } from './state.js';
+import { t as uiText } from './i18n.js';
+import { verifierName, verificationSummary, apiFetch, el, escapeAttr, getRoomAgents, state, storagePrefix, toast } from './state.js';
 
 import { rememberDeadEnd } from './memory.js';
 import { renderMessageImages } from './images.js';
@@ -11,7 +12,7 @@ export function renderEvidence(evidence) {
     ...(evidence.artifacts || []).map(a => (a.label ? a.label + ' · ' : '') + a.path),
   ];
   if (!rows.length) return '';
-  return '<details class="verification-proof"><summary>验证证据 · ' +
+  return '<details class="verification-proof"><summary>' + uiText('验证证据 ·') + ' ' +
     escapeAttr(rows.slice(0, 2).join(' · ').slice(0, 90)) + (rows.length > 2 ? ' …' : '') +
     '</summary>' + rows.map(row => '<div>' + escapeAttr(row) + '</div>').join('') + '</details>';
 }
@@ -101,7 +102,7 @@ const EXP_STATUS_LABEL = {
 
 function agentName(id) {
   const found = (state.config?.agents || []).find((a) => a.id === id);
-  return found ? found.name : (id || '系统');
+  return found ? found.name : (id || uiText('系统'));
 }
 
 function formatDurationMinutes(ms) {
@@ -145,60 +146,60 @@ export function renderGoalSupervisorBar() {
   if (wait?.timeoutAt && !timedOut) {
     timeoutTimer = setTimeout(() => {
       const label = bar.querySelector('[data-wait-label]');
-      if (label) label.textContent = '评测超时';
+      if (label) label.textContent = uiText('评测超时');
       const mode = bar.querySelector('[data-wait-mode]');
-      if (mode) mode.textContent = '需手动继续';
+      if (mode) mode.textContent = uiText('需手动继续');
     }, Math.max(0, wait.timeoutAt - Date.now()));
   }
   const pauseLabel = isPaused && ({
-    wait_external: timedOut ? '评测超时' : '等待评测', wait_human: '等你决定', manual: '已暂停',
-    budget_turns: '回合已用完', budget_time: '时间已用完', stagnant: '进展停滞', lead_error: '调度异常',
+    wait_external: timedOut ? uiText('评测超时') : uiText('等待评测'), wait_human: uiText('等你决定'), manual: uiText('已暂停'),
+    budget_turns: uiText('回合已用完'), budget_time: uiText('时间已用完'), stagnant: uiText('进展停滞'), lead_error: uiText('调度异常'),
   })[goal.pauseKind];
   const isTerminal = !isRunning && !isPaused;
   const expanded = Boolean(state.goalExpanded);
   const activeTab = experiments.length > 0 && state.goalTab === 'experiments' ? 'experiments' : 'board';
 
   const pillsHtml = [
-    `<span class="goal-pill" data-wait-label>${escapeAttr(pauseLabel || STATUS_LABEL[goal.status] || goal.status)}</span>`,
-    `<span class="goal-pill">第 ${goal.round || 0} 轮</span>`,
-    `<span class="goal-pill">回合 ${goal.budget?.turnsUsed ?? 0}/${goal.budget?.maxTurns ?? 0}</span>`,
-    `<span class="goal-pill">任务 ✓${doneCount}${runCount ? ` ●${runCount}` : ''}${failCount ? ` ✗${failCount}` : ''}</span>`,
-    experiments.length ? `<span class="goal-pill">实验 ${experiments.length}</span>` : '',
+    `<span class="goal-pill" data-wait-label>${escapeAttr(pauseLabel || uiText(STATUS_LABEL[goal.status]) || goal.status)}</span>`,
+    `<span class="goal-pill">${uiText('第')} ${goal.round || 0} ${uiText('轮')}</span>`,
+    `<span class="goal-pill">${uiText('回合')} ${goal.budget?.turnsUsed ?? 0}/${goal.budget?.maxTurns ?? 0}</span>`,
+    `<span class="goal-pill">${uiText('任务 ✓')}${doneCount}${runCount ? ` ●${runCount}` : ''}${failCount ? ` ✗${failCount}` : ''}</span>`,
+    experiments.length ? `<span class="goal-pill">${uiText('实验')} ${experiments.length}</span>` : '',
     bestExtExp?.externalMetric
-      ? `<span class="goal-pill goal-pill-best">官方最佳：${escapeAttr(bestExtExp.id)} (${bestExtExp.externalMetric.score})</span>`
+      ? `<span class="goal-pill goal-pill-best">${uiText('官方最佳：')}${escapeAttr(bestExtExp.id)} (${bestExtExp.externalMetric.score})</span>`
       : bestLocalExp?.localMetric
-        ? `<span class="goal-pill">本地最佳：${escapeAttr(bestLocalExp.id)} (${bestLocalExp.localMetric.score})</span>`
+        ? `<span class="goal-pill">${uiText('本地最佳：')}${escapeAttr(bestLocalExp.id)} (${bestLocalExp.localMetric.score})</span>`
         : best
-          ? `<span class="goal-pill goal-pill-best">最佳：${escapeAttr(best.label)}${best.metric ? ` (${escapeAttr(best.metric)})` : ''}</span>`
+          ? `<span class="goal-pill goal-pill-best">${uiText('最佳：')}${escapeAttr(best.label)}${best.metric ? ` (${escapeAttr(best.metric)})` : ''}</span>`
           : '',
-    expLedger?.calibrationRequired ? `<span class="goal-pill goal-pill-warn">⚠ 需校准评测</span>` : '',
+    expLedger?.calibrationRequired ? `<span class="goal-pill goal-pill-warn">${uiText('⚠ 需校准评测')}</span>` : '',
   ].filter(Boolean).join('');
 
   const actionsHtml = [
-    `<button type="button" class="goal-btn" data-goal-toggle="1">${expanded ? '收起看板 ▴' : (experiments.length ? `看板 / 实验(${experiments.length}) ▾` : '任务板 ▾')}</button>`,
+    `<button type="button" class="goal-btn" data-goal-toggle="1">${expanded ? uiText('收起看板 ▴') : (experiments.length ? `${uiText('看板 / 实验(')}${experiments.length}) ▾` : uiText('任务板 ▾'))}</button>`,
     isRunning
-      ? `<button type="button" class="goal-btn" data-goal-pause="batch" ${goal.pauseAfterBatch ? 'disabled' : ''}>${goal.pauseAfterBatch ? '本批后将暂停' : '本批后暂停'}</button>`
+      ? `<button type="button" class="goal-btn" data-goal-pause="batch" ${goal.pauseAfterBatch ? 'disabled' : ''}>${goal.pauseAfterBatch ? uiText('本批后将暂停') : uiText('本批后暂停')}</button>`
       : '',
     isPaused
-      ? `<button type="button" class="goal-btn goal-btn-primary" data-goal-resume="1">继续推进</button>`
+      ? `<button type="button" class="goal-btn goal-btn-primary" data-goal-resume="1">${uiText('继续推进')}</button>`
       : '',
     isRunning || isPaused
-      ? `<button type="button" class="goal-btn goal-btn-danger" data-goal-stop="1">停止</button>`
-      : `<button type="button" class="goal-btn" data-goal-hide="1">关闭</button>`,
+      ? `<button type="button" class="goal-btn goal-btn-danger" data-goal-stop="1">${uiText('停止')}</button>`
+      : `<button type="button" class="goal-btn" data-goal-hide="1">${uiText('关闭')}</button>`,
   ].filter(Boolean).join('');
 
   const calibrationBannerHtml = expLedger?.calibrationRequired
-    ? `<div class="goal-bar-calibration">⚠ 评测偏差预警：${escapeAttr(expLedger.calibrationReason || '检测到本地提升但外部回执下降，已锁定官方最佳。')}</div>`
+    ? `<div class="goal-bar-calibration">${uiText('⚠ 评测偏差预警：')}${escapeAttr(expLedger.calibrationReason || uiText('检测到本地提升但外部回执下降，已锁定官方最佳。'))}</div>`
     : '';
 
   let noticeHtml = '';
   if (isPaused) {
     const reasonText = wait
       ? [wait.reason, wait.expId,
-          wait.timeoutAt && '截止 ' + new Date(wait.timeoutAt).toLocaleString()].filter(Boolean).join(' · ')
+          wait.timeoutAt && uiText('截止 ') + new Date(wait.timeoutAt).toLocaleString()].filter(Boolean).join(' · ')
       : goal.waitingQuestion
-      ? `需要补充：${goal.waitingQuestion}`
-      : (goal.pauseReason || '自主目标已暂停，可补充要求后继续推进。');
+      ? `${uiText('需要补充：')}${goal.waitingQuestion}`
+      : (goal.pauseReason || uiText('自主目标已暂停，可补充要求后继续推进。'));
     const turnsExhausted = (goal.budget?.turnsUsed ?? 0) >= (goal.budget?.maxTurns ?? 0);
     const timeExhausted = (goal.budget?.elapsedMs ?? 0) >= (goal.budget?.maxDurationMs ?? 0);
     const defaultAddTurns = turnsExhausted ? 8 : 0;
@@ -206,25 +207,25 @@ export function renderGoalSupervisorBar() {
     noticeHtml = `
       <div class="goal-bar-notice">
         <span>${escapeAttr(reasonText)}</span>
-        ${wait ? '<span data-wait-mode>' + (wait.autoResume && !timedOut && !turnsExhausted && !timeExhausted ? '允许匹配回执自动续跑' : '需手动继续') + '</span>' : ''}
-        ${wait && experiments.length ? '<button type="button" class="goal-btn" data-open-receipt>录入回执</button>' : ''}
+        ${wait ? '<span data-wait-mode>' + (wait.autoResume && !timedOut && !turnsExhausted && !timeExhausted ? uiText('允许匹配回执自动续跑') : uiText('需手动继续')) + '</span>' : ''}
+        ${wait && experiments.length ? '<button type="button" class="goal-btn" data-open-receipt>' + uiText('录入回执') + '</button>' : ''}
         <div class="goal-resume-row">
-          <input type="text" class="goal-resume-input" data-goal-resume-note="1" placeholder="可选：输入补充信息或新要求，直接带入下一轮..." />
-          <label class="goal-extend-field ${turnsExhausted ? 'exhausted' : ''}" title="追加回合数">
-            <span>+回合</span>
+          <input type="text" class="goal-resume-input" data-goal-resume-note="1" placeholder="${uiText('可选：输入补充信息或新要求，直接带入下一轮...')}" />
+          <label class="goal-extend-field ${turnsExhausted ? 'exhausted' : ''}" title="${uiText('追加回合数')}">
+            <span>${uiText('+回合')}</span>
             <input type="number" min="0" max="64" value="${defaultAddTurns}" data-goal-add-turns="1" />
           </label>
-          <label class="goal-extend-field ${timeExhausted ? 'exhausted' : ''}" title="追加时长（分钟）">
-            <span>+分钟</span>
+          <label class="goal-extend-field ${timeExhausted ? 'exhausted' : ''}" title="${uiText('追加时长（分钟）')}">
+            <span>${uiText('+分钟')}</span>
             <input type="number" min="0" max="480" value="${defaultAddMinutes}" data-goal-add-minutes="1" />
           </label>
-          <button type="button" class="goal-btn goal-btn-primary" data-goal-resume-with-note="1">${goal.waitingQuestion ? '回复并继续' : '带回复继续'}</button>
+          <button type="button" class="goal-btn goal-btn-primary" data-goal-resume-with-note="1">${goal.waitingQuestion ? uiText('回复并继续') : uiText('带回复继续')}</button>
         </div>
       </div>`;
   } else if (isRunning) {
     noticeHtml = `
       <div class="goal-bar-notice">
-        <span>主理人：${escapeAttr(agentName(goal.leadId))} · 权限：${goal.allowWrite ? '串行写入+验证' : '只读/验证'} · 运行中在下方聊天框直接发送即可实时插话纠偏</span>
+        <span>${uiText('主理人：')}${escapeAttr(agentName(goal.leadId))} ${uiText('· 权限：')}${goal.allowWrite ? uiText('串行写入+验证') : uiText('只读/验证')} ${uiText('· 运行中在下方聊天框直接发送即可实时插话纠偏')}</span>
       </div>`;
   } else if (isTerminal && goal.stopReason) {
     noticeHtml = `
@@ -238,33 +239,33 @@ export function renderGoalSupervisorBar() {
     const tabsHtml = experiments.length > 0
       ? `
         <div class="goal-drawer-tabs" role="tablist">
-          <button type="button" class="goal-tab-btn ${activeTab === 'board' ? 'active' : ''}" data-goal-tab="board" role="tab">任务与黑板</button>
-          <button type="button" class="goal-tab-btn ${activeTab === 'experiments' ? 'active' : ''}" data-goal-tab="experiments" role="tab">实验对比表 (${experiments.length})</button>
+          <button type="button" class="goal-tab-btn ${activeTab === 'board' ? 'active' : ''}" data-goal-tab="board" role="tab">${uiText('任务与黑板')}</button>
+          <button type="button" class="goal-tab-btn ${activeTab === 'experiments' ? 'active' : ''}" data-goal-tab="experiments" role="tab">${uiText('实验对比表 (')}${experiments.length})</button>
         </div>`
       : '';
 
     if (activeTab === 'experiments' && experiments.length > 0) {
       const rowsHtml = [...experiments].reverse().map((e) => {
         const badges = [
-          expLedger?.bestExternalExpId === e.id ? '★官方最佳' : '',
-          expLedger?.bestLocalExpId === e.id ? '☆本地最佳' : '',
-          e.divergenceDetected ? '⚠方向背离' : '',
+          expLedger?.bestExternalExpId === e.id ? uiText('★官方最佳') : '',
+          expLedger?.bestLocalExpId === e.id ? uiText('☆本地最佳') : '',
+          e.divergenceDetected ? uiText('⚠方向背离') : '',
         ].filter(Boolean).join(' ');
         const statusCls = e.divergenceDetected ? 'divergent' : e.status;
         const canPromote = Boolean(e.isolated && e.candidateOid && !e.divergenceDetected && e.status !== 'promoted' && !isRunning);
         const canReject = Boolean(e.status !== 'promoted' && e.status !== 'rejected');
         return `
           <tr>
-            <td><strong>${escapeAttr(e.id)}</strong> <span class="goal-kind-tag ${e.isolated ? 'write' : ''}">${e.isolated ? 'Worktree' : '主区'}</span></td>
+            <td><strong>${escapeAttr(e.id)}</strong> <span class="goal-kind-tag ${e.isolated ? 'write' : ''}">${e.isolated ? 'Worktree' : uiText('主区')}</span></td>
             <td data-proof="${escapeAttr(e.verification?.id || '')}">${escapeAttr(e.title)}${renderEvidence(e.verification?.evidence)}${renderEvidence(e.externalMetric?.evidence)}${e.diffStat ? `<div class="goal-task-meta">${escapeAttr(e.diffStat)}</div>` : ''}</td>
             <td>${e.localMetric ? escapeAttr(String(e.localMetric.score)) : '-'}</td>
             <td>${e.externalMetric ? `<strong>${escapeAttr(String(e.externalMetric.score))}</strong>` : '-'}</td>
-            <td><span class="goal-exp-status ${escapeAttr(statusCls)}">${escapeAttr(EXP_STATUS_LABEL[e.status] || e.status)}</span>${badges ? `<div class="goal-task-meta">${escapeAttr(badges)}</div>` : ''}</td>
+            <td><span class="goal-exp-status ${escapeAttr(statusCls)}">${escapeAttr(uiText(EXP_STATUS_LABEL[e.status]) || e.status)}</span>${badges ? `<div class="goal-task-meta">${escapeAttr(badges)}</div>` : ''}</td>
             <td>
               ${e.baseOid && e.candidateOid ? `<button type="button" class="goal-btn" data-exp-diff="${escapeAttr(e.id)}">Diff</button>` : ''}
-              ${canPromote ? `<button type="button" class="goal-btn goal-btn-primary" data-exp-promote="${escapeAttr(e.id)}">合并主线</button>` : ''}
-              ${e.divergenceDetected || ['failed','rejected'].includes(e.status) ? `<button type="button" class="goal-btn" data-exp-dead="${escapeAttr(e.id)}">记为死胡同</button>` : ''}
-              ${canReject ? `<button type="button" class="goal-btn" data-exp-reject="${escapeAttr(e.id)}">淘汰</button>` : ''}
+              ${canPromote ? `<button type="button" class="goal-btn goal-btn-primary" data-exp-promote="${escapeAttr(e.id)}">${uiText('合并主线')}</button>` : ''}
+              ${e.divergenceDetected || ['failed','rejected'].includes(e.status) ? `<button type="button" class="goal-btn" data-exp-dead="${escapeAttr(e.id)}">${uiText('记为死胡同')}</button>` : ''}
+              ${canReject ? `<button type="button" class="goal-btn" data-exp-reject="${escapeAttr(e.id)}">${uiText('淘汰')}</button>` : ''}
             </td>
           </tr>`;
       }).join('');
@@ -273,10 +274,10 @@ export function renderGoalSupervisorBar() {
         ? `
           <div class="goal-diff-box">
             <div class="goal-diff-head">
-              <span>实验 ${escapeAttr(state.goalOpenDiffExpId)} 相对基线差异</span>
-              <button type="button" class="goal-btn" data-exp-diff-close="1">关闭差异</button>
+              <span>${uiText('实验')} ${escapeAttr(state.goalOpenDiffExpId)} ${uiText('相对基线差异')}</span>
+              <button type="button" class="goal-btn" data-exp-diff-close="1">${uiText('关闭差异')}</button>
             </div>
-            <pre class="goal-diff-pre">${escapeAttr(state.goalDiffText || '加载中...')}</pre>
+            <pre class="goal-diff-pre">${escapeAttr(state.goalDiffText || uiText('加载中...'))}</pre>
           </div>`
         : '';
 
@@ -284,18 +285,18 @@ export function renderGoalSupervisorBar() {
         ${tabsHtml}
         <div class="goal-exp-pane">
           <div class="goal-receipt-form">
-            <span>录入外部回执：</span>
+            <span>${uiText('录入外部回执：')}</span>
             <select data-receipt-exp="1">
               ${experiments.map((e) => `<option value="${escapeAttr(e.id)}" ${wait?.expId === e.id ? 'selected' : ''}>${escapeAttr(e.id)} · ${escapeAttr(e.title)}</option>`).join('')}
             </select>
-            <input type="number" step="any" class="goal-receipt-score" data-receipt-score="1" placeholder="官方分数" />
-            <input type="text" class="goal-receipt-note" data-receipt-note="1" placeholder="可选：回执说明或编号..." />
-            <button type="button" class="goal-btn" data-receipt-submit="0">仅录入回执</button>
-            ${isPaused ? `<button type="button" class="goal-btn goal-btn-primary" data-receipt-submit="1">录入并续跑</button>` : ''}
+            <input type="number" step="any" class="goal-receipt-score" data-receipt-score="1" placeholder="${uiText('官方分数')}" />
+            <input type="text" class="goal-receipt-note" data-receipt-note="1" placeholder="${uiText('可选：回执说明或编号...')}" />
+            <button type="button" class="goal-btn" data-receipt-submit="0">${uiText('仅录入回执')}</button>
+            ${isPaused ? `<button type="button" class="goal-btn goal-btn-primary" data-receipt-submit="1">${uiText('录入并续跑')}</button>` : ''}
           </div>
           <table class="goal-exp-table">
             <thead>
-              <tr><th>实验</th><th>标题与变更</th><th>本地分</th><th>官方分</th><th>状态</th><th>操作</th></tr>
+              <tr><th>${uiText('实验')}</th><th>${uiText('标题与变更')}</th><th>${uiText('本地分')}</th><th>${uiText('官方分')}</th><th>${uiText('状态')}</th><th>${uiText('操作')}</th></tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
           </table>
@@ -305,17 +306,17 @@ export function renderGoalSupervisorBar() {
       const tasksHtml = tasks.length
         ? tasks.slice(-20).map((t) => {
             const proof = t.verificationId && state.messages.find(m => m.meta?.verification?.id === t.verificationId);
-            const who = t.kind === 'verify' ? `验证器:${t.verifierId}` : agentName(t.assigneeId);
+            const who = t.kind === 'verify' ? `${uiText('验证器:')}${t.verifierId}` : agentName(t.assigneeId);
             const ref = t.resultSeq ? ` · #${String(t.resultSeq).padStart(3, '0')}` : '';
             const expTag = t.experimentId ? ` <span class="goal-kind-tag">${escapeAttr(t.experimentId)}</span>` : '';
-            const detail = t.error ? `失败：${t.error}` : (t.resultExcerpt || '');
+            const detail = t.error ? `${uiText('失败：')}${t.error}` : (t.resultExcerpt || '');
             return `
               <div class="goal-task-item">
                 <span class="goal-task-icon ${escapeAttr(t.status)}">${TASK_ICON[t.status] || '○'}</span>
                 <div class="goal-task-body" data-proof="${escapeAttr(t.verificationId || '')}">
                   <div class="goal-task-top">
                     <strong>${escapeAttr(t.id)}</strong>
-                    <span class="goal-kind-tag ${escapeAttr(t.kind)}">${KIND_LABEL[t.kind] || t.kind}${t.isolated ? '·WT' : ''}</span>
+                    <span class="goal-kind-tag ${escapeAttr(t.kind)}">${uiText(KIND_LABEL[t.kind]) || t.kind}${t.isolated ? '·WT' : ''}</span>
                     ${expTag}
                     <span>${escapeAttr(t.title)}</span>
                   </div>
@@ -324,15 +325,15 @@ export function renderGoalSupervisorBar() {
                 </div>
               </div>`;
           }).join('')
-        : '<div class="goal-task-meta">主理人尚未派发任务</div>';
+        : '<div class="goal-task-meta">' + uiText('主理人尚未派发任务') + '</div>';
 
       const bb = goal.blackboard || {};
       const falsifiedHtml = (bb.falsified || []).length
         ? `<ul class="goal-bb-list">${bb.falsified.slice(-8).map((f) => `<li>× ${escapeAttr(f.direction)}（${escapeAttr(f.evidenceRef)}）</li>`).join('')}</ul>`
-        : '<div class="goal-task-meta">暂无</div>';
+        : '<div class="goal-task-meta">' + uiText('暂无') + '</div>';
       const hypoHtml = (bb.hypotheses || []).length
         ? `<ul class="goal-bb-list">${bb.hypotheses.map((h) => `<li>○ ${escapeAttr(h)}</li>`).join('')}</ul>`
-        : '<div class="goal-task-meta">暂无</div>';
+        : '<div class="goal-task-meta">' + uiText('暂无') + '</div>';
       const blockerHtml = (bb.blockers || []).length
         ? `<ul class="goal-bb-list">${bb.blockers.map((b) => `<li>! ${escapeAttr(b)}</li>`).join('')}</ul>`
         : '';
@@ -341,19 +342,19 @@ export function renderGoalSupervisorBar() {
         ${tabsHtml}
         <div class="goal-drawer">
           <div>
-            <div class="goal-section-title">任务板（系统事实 · ${tasks.length}）</div>
+            <div class="goal-section-title">${uiText('任务板（系统事实 ·')} ${tasks.length}）</div>
             <div class="goal-task-list">${tasksHtml}</div>
           </div>
           <div>
-            <div class="goal-section-title">主理人黑板</div>
+            <div class="goal-section-title">${uiText('主理人黑板')}</div>
             <div class="goal-bb-block">
-              <div class="goal-bb-row"><strong>目标：</strong>${escapeAttr(goal.goal)}</div>
-              <div class="goal-bb-row"><strong>最佳版本：</strong>${best ? `${escapeAttr(best.label)}${best.metric ? ` · ${escapeAttr(best.metric)}` : ''}${best.ref ? ` (${escapeAttr(best.ref)})` : ''}` : '尚未建立'}</div>
-              <div class="goal-bb-row"><strong>已证伪方向：</strong>${falsifiedHtml}</div>
-              <div class="goal-bb-row"><strong>待验证假设：</strong>${hypoHtml}</div>
-              ${blockerHtml ? `<div class="goal-bb-row"><strong>当前阻塞：</strong>${blockerHtml}</div>` : ''}
-              ${goal.lastVerification ? `<div class="goal-bb-row"><strong>最近验证：</strong>${escapeAttr(goal.lastVerification.name)} · ${goal.lastVerification.ok ? '通过' : '失败'}${goal.lastVerification.stale ? '（已过期）' : ''}</div>` : ''}
-              <div class="goal-bb-row"><strong>时间预算：</strong>已用 ${formatDurationMinutes(goal.budget?.elapsedMs)} / ${formatDurationMinutes(goal.budget?.maxDurationMs)}</div>
+              <div class="goal-bb-row"><strong>${uiText('目标：')}</strong>${escapeAttr(goal.goal)}</div>
+              <div class="goal-bb-row"><strong>${uiText('最佳版本：')}</strong>${best ? `${escapeAttr(best.label)}${best.metric ? ` · ${escapeAttr(best.metric)}` : ''}${best.ref ? ` (${escapeAttr(best.ref)})` : ''}` : uiText('尚未建立')}</div>
+              <div class="goal-bb-row"><strong>${uiText('已证伪方向：')}</strong>${falsifiedHtml}</div>
+              <div class="goal-bb-row"><strong>${uiText('待验证假设：')}</strong>${hypoHtml}</div>
+              ${blockerHtml ? `<div class="goal-bb-row"><strong>${uiText('当前阻塞：')}</strong>${blockerHtml}</div>` : ''}
+              ${goal.lastVerification ? `<div class="goal-bb-row"><strong>${uiText('最近验证：')}</strong>${escapeAttr(verifierName(goal.lastVerification))} · ${goal.lastVerification.ok ? uiText('通过') : uiText('失败')}${goal.lastVerification.stale ? uiText('（已过期）') : ''}</div>` : ''}
+              <div class="goal-bb-row"><strong>${uiText('时间预算：')}</strong>${uiText('已用')} ${formatDurationMinutes(goal.budget?.elapsedMs)} / ${formatDurationMinutes(goal.budget?.maxDurationMs)}</div>
             </div>
           </div>
         </div>`;
@@ -410,14 +411,14 @@ export function renderGoalSupervisorBar() {
     btn.addEventListener('click', async () => {
       const expId = btn.dataset.expDiff;
       state.goalOpenDiffExpId = expId;
-      state.goalDiffText = '正在读取差异...';
+      state.goalDiffText = uiText('正在读取差异...');
       renderGoalSupervisorBar();
       try {
         const res = await apiFetch(`/api/goal/experiment/diff?expId=${encodeURIComponent(expId)}`);
-        state.goalDiffText = res.diff || '（无差异）';
+        state.goalDiffText = res.diff || uiText('（无差异）');
         renderGoalSupervisorBar();
       } catch (err) {
-        state.goalDiffText = `读取失败：${err.message}`;
+        state.goalDiffText = `${uiText('读取失败：')}${err.message}`;
         renderGoalSupervisorBar();
       }
     });
@@ -438,7 +439,7 @@ export function renderGoalSupervisorBar() {
           method: 'POST',
           body: JSON.stringify({ expId }),
         });
-        toast(`实验 ${expId} 已合并到主线`);
+        toast(`${uiText('实验')} ${expId} ${uiText('已合并到主线')}`);
       } catch (err) {
         btn.disabled = false;
         toast(err.message, 'error');
@@ -453,7 +454,7 @@ export function renderGoalSupervisorBar() {
       try {
         await apiFetch('/api/goal/experiment/reject', {
           method: 'POST',
-          body: JSON.stringify({ expId, reason: '用户在实验对比表中淘汰' }),
+          body: JSON.stringify({ expId, reason: uiText('用户在实验对比表中淘汰') }),
         });
       } catch (err) {
         btn.disabled = false;
@@ -469,7 +470,7 @@ export function renderGoalSupervisorBar() {
       const score = Number(rawScore);
       const note = bar.querySelector('[data-receipt-note]')?.value?.trim() || '';
       if (!expId || rawScore === '' || !Number.isFinite(score)) {
-        toast('请选择实验并输入有效的数值分数', 'error');
+        toast(uiText('请选择实验并输入有效的数值分数'), 'error');
         return;
       }
       const resume = btn.dataset.receiptSubmit === '1';
@@ -489,8 +490,8 @@ export function renderGoalSupervisorBar() {
           }),
         });
         btn.disabled = false;
-        if (res?.autoResumeSkippedReason === 'room_busy') toast('回执已记录，讨论室忙碌，请稍后手动继续。');
-        else if (res?.outcome?.message) toast(res.outcome.message);
+        if (res?.autoResumeSkippedReason === 'room_busy') toast(uiText('回执已记录，讨论室忙碌，请稍后手动继续。'));
+        else if (res?.outcome?.message) toast(uiText(res.outcome.message));
       } catch (err) {
         btn.disabled = false;
         toast(err.message, 'error');
@@ -554,16 +555,16 @@ function resolveProposalStatus(proposal) {
 export function openGoalStart(report) {
   const agents = getRoomAgents().filter(a => state.readOnlyMemberIds?.includes(a.id));
   if (!agents.length || state.isBusy || ['paused','running'].includes(state.goal?.activeGoal?.status))
-    return toast('请先确认有空闲的只读成员且没有待处理目标');
+    return toast(uiText('请先确认有空闲的只读成员且没有待处理目标'));
   const dialog = document.createElement('dialog');
   dialog.className = 'goal-start-dialog';
-  dialog.setAttribute('aria-label', '确认自主推进');
+  dialog.setAttribute('aria-label', uiText('确认自主推进'));
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   const proposal = {
-    id: 'manual', title: report ? '修复并验证 ' + report.name : '自主推进',
-    goal: report ? ('定位并修复「' + report.name + '」连续失败的问题，重新验证。最近失败摘要（仅作参考）' +
-      JSON.stringify(report.summary || '').slice(0, 450)) : '',
+    id: 'manual', title: report ? uiText('修复并验证 ') + verifierName(report) : uiText('自主推进'),
+    goal: report ? (uiText('定位并修复「') + verifierName(report) + uiText('」连续失败的问题，重新验证。最近失败摘要（仅作参考）') +
+      JSON.stringify(verificationSummary(report.summary)).slice(0, 450)) : '',
     status: 'pending', verifierId: report?.verifierId, leadId: agents[0].id,
     memberIds: getRoomAgents().filter(a => a.id !== agents[0].id).map(a => a.id),
     maxTurns: 16, maxDurationMinutes: 60, allowWrite: false,
@@ -588,73 +589,73 @@ export function renderGoalProposalCard(card, msg, direct = false) {
   box.dataset.proposalId = proposal.id;
 
   const statusText =
-    status === 'accepted' ? '已启动自主推进'
-      : status === 'dismissed' ? '已忽略（普通讨论）'
-        : '等待确认';
+    status === 'accepted' ? uiText('已启动自主推进')
+      : status === 'dismissed' ? uiText('已忽略（普通讨论）')
+        : uiText('等待确认');
 
-  const membersText = (proposal.memberIds || []).map(agentName).join('、') || '仅主理人';
+  const membersText = (proposal.memberIds || []).map(agentName).join('、') || uiText('仅主理人');
   const roomAgents = getRoomAgents().filter(a => state.readOnlyMemberIds?.includes(a.id));
   const verifiers = state.verifiers || [];
   const roomAllowsWrite = state.config?.permissionMode !== 'read-only';
 
   box.innerHTML = `
     <div class="goal-proposal-head">
-      <span class="goal-proposal-title">自主推进提议 · ${escapeAttr(proposal.title)}</span>
+      <span class="goal-proposal-title">${uiText('自主推进提议 ·')} ${escapeAttr(proposal.title)}</span>
       <span class="goal-proposal-status ${escapeAttr(status)}">${statusText}</span>
     </div>
-    ${direct ? '<label class="goal-field">目标<textarea data-gp-goal rows="4" maxlength="800"></textarea></label>' :
+    ${direct ? '<label class="goal-field">' + uiText('目标') + '<textarea data-gp-goal rows="4" maxlength="800"></textarea></label>' :
       `<div class="goal-proposal-desc">${escapeAttr(proposal.goal)}</div>`}
     <div class="goal-proposal-meta">
-      <span>主理人：${escapeAttr(agentName(proposal.leadId))}</span>
-      <span>成员：${escapeAttr(membersText)}</span>
-      <span>权限：${proposal.allowWrite ? '串行改代码+验证' : '仅只读+验证'}</span>
-      <span>预算：${proposal.maxTurns} 回合 / ${proposal.maxDurationMinutes} 分钟</span>
-      ${proposal.firstStep ? `<span>首步：${escapeAttr(proposal.firstStep)}</span>` : ''}
+      <span>${uiText('主理人：')}${escapeAttr(agentName(proposal.leadId))}</span>
+      <span>${uiText('成员：')}${escapeAttr(membersText)}</span>
+      <span>${uiText('权限：')}${proposal.allowWrite ? uiText('串行改代码+验证') : uiText('仅只读+验证')}</span>
+      <span>${uiText('预算：')}${proposal.maxTurns} ${uiText('回合 /')} ${proposal.maxDurationMinutes} ${uiText('分钟')}</span>
+      ${proposal.firstStep ? `<span>${uiText('首步：')}${escapeAttr(proposal.firstStep)}</span>` : ''}
     </div>
     ${isPending ? `
       <div class="goal-proposal-config ${direct ? '' : 'hidden'}" data-gp-config="1">
         <label class="goal-field">
-          <span>主理人</span>
+          <span>${uiText('主理人')}</span>
           <select data-gp-lead="1">
             ${roomAgents.map((a) => `<option value="${escapeAttr(a.id)}" ${a.id === proposal.leadId ? 'selected' : ''}>${escapeAttr(a.name)}</option>`).join('')}
           </select>
         </label>
         <label class="goal-field">
-          <span>最大回合</span>
+          <span>${uiText('最大回合')}</span>
           <input type="number" min="2" max="64" value="${proposal.maxTurns}" data-gp-turns="1" />
         </label>
         <label class="goal-field">
-          <span>时长上限（分钟）</span>
+          <span>${uiText('时长上限（分钟）')}</span>
           <input type="number" min="5" max="480" value="${proposal.maxDurationMinutes}" data-gp-mins="1" />
         </label>
         ${verifiers.length ? `
           <label class="goal-field">
-            <span>结案必过验证器（可选）</span>
+            <span>${uiText('结案必过验证器（可选）')}</span>
             <select data-gp-verifier="1">
-              <option value="">不强制</option>
-              ${verifiers.map((v) => `<option value="${escapeAttr(v.id)}" ${v.id === proposal.verifierId ? 'selected' : ''}>${escapeAttr(v.name)}</option>`).join('')}
+              <option value="">${uiText('不强制')}</option>
+              ${verifiers.map((v) => `<option value="${escapeAttr(v.id)}" ${v.id === proposal.verifierId ? 'selected' : ''}>${escapeAttr(verifierName(v))}</option>`).join('')}
             </select>
           </label>
         ` : ''}
-        ${direct ? `<label class="goal-field">实验指标（可选）
-          <input data-gp-metric maxlength="80" placeholder="与验证器指标名称一致" />
+        ${direct ? `<label class="goal-field">${uiText('实验指标（可选）')}
+          <input data-gp-metric maxlength="80" placeholder="${uiText('与验证器指标名称一致')}" />
         </label>
-        <label class="goal-field" data-direction hidden>优化方向
-          <select data-gp-direction><option value="max">越大越好</option><option value="min">越小越好</option></select>
+        <label class="goal-field" data-direction hidden>${uiText('优化方向')}
+          <select data-gp-direction><option value="max">${uiText('越大越好')}</option><option value="min">${uiText('越小越好')}</option></select>
         </label>` : ''}
         <label class="goal-field goal-field-check">
           <input type="checkbox" data-gp-write="1" ${proposal.allowWrite && roomAllowsWrite ? 'checked' : ''} ${roomAllowsWrite ? '' : 'disabled'} />
-          <span>允许串行改代码${roomAllowsWrite ? '' : '（当前房间只读）'}</span>
+          <span>${uiText('允许串行改代码')}${roomAllowsWrite ? '' : uiText('（当前房间只读）')}</span>
         </label>
       </div>
       <label class="goal-field goal-field-check" data-review-option hidden>
         <input type="checkbox" data-gp-review />
-        <span>启动前做一次红队实验前审（只读，消耗 1 回合）</span>
+        <span>${uiText('启动前做一次红队实验前审（只读，消耗 1 回合）')}</span>
       </label>
       <div class="goal-proposal-actions">
-        <button type="button" class="goal-btn goal-btn-primary" data-gp-accept="1">确认自主推进</button>
-        <button type="button" class="goal-btn" data-gp-customize="1">调整预算/权限</button>
-        <button type="button" class="goal-btn" data-gp-dismiss="1">仅普通讨论</button>
+        <button type="button" class="goal-btn goal-btn-primary" data-gp-accept="1">${uiText('确认自主推进')}</button>
+        <button type="button" class="goal-btn" data-gp-customize="1">${uiText('调整预算/权限')}</button>
+        <button type="button" class="goal-btn" data-gp-dismiss="1">${uiText('仅普通讨论')}</button>
       </div>
     ` : ''}
   `;
@@ -679,8 +680,8 @@ export function renderGoalProposalCard(card, msg, direct = false) {
     if (direct) {
       box.querySelector('[data-gp-goal]').value = proposal.goal;
       box.querySelector('[data-gp-customize]').remove();
-      box.querySelector('[data-gp-dismiss]').textContent = '取消';
-      box.querySelector('.goal-proposal-meta').textContent = '参与范围 · 当前讨论室全体成员';
+      box.querySelector('[data-gp-dismiss]').textContent = uiText('取消');
+      box.querySelector('.goal-proposal-meta').textContent = uiText('参与范围 · 当前讨论室全体成员');
     }
     box.querySelector('[data-gp-customize]')?.addEventListener('click', () => {
       cfgPanel?.classList.toggle('hidden');
@@ -696,9 +697,9 @@ export function renderGoalProposalCard(card, msg, direct = false) {
         const allowWrite = Boolean(box.querySelector('[data-gp-write]')?.checked);
         const verifierEl = box.querySelector('[data-gp-verifier]');
         const verifierId = verifierEl ? verifierEl.value : (proposal.verifierId || '');
-        if (state.epoch !== epoch || state.sessionId !== sessionId) throw Error('讨论室已切换，请重新打开');
+        if (state.epoch !== epoch || state.sessionId !== sessionId) throw Error(uiText('讨论室已切换，请重新打开'));
         const goal = box.querySelector('[data-gp-goal]')?.value.trim();
-        if (direct && !goal) throw Error('请填写自主推进目标');
+        if (direct && !goal) throw Error(uiText('请填写自主推进目标'));
         await apiFetch(direct ? '/api/goal/start' : '/api/goal/accept', {
           method: 'POST',
           body: JSON.stringify({
@@ -733,6 +734,23 @@ export function renderGoalProposalCard(card, msg, direct = false) {
   }
 
   card.appendChild(box);
+}
+
+// Keep partially edited proposal and supervisor forms when the language changes.
+export function refreshGoalLanguage() {
+  const controls = () => document.querySelectorAll('.goal-proposal-card :is(input, select, textarea, details), #goal-supervisor-bar :is(input, select, textarea, details)');
+  const saved = Array.from(controls(), node => [node.value, node.checked, node.open]);
+  renderGoalSupervisorBar();
+  syncGoalProposalCards();
+  controls().forEach((node, index) => {
+    if (!saved[index]) return;
+    const [value, checked, open] = saved[index];
+    if (node.tagName === 'DETAILS') node.open = open;
+    else {
+      node.value = value;
+      if (node.type === 'checkbox' || node.type === 'radio') node.checked = checked;
+    }
+  });
 }
 
 export function syncGoalProposalCards() {

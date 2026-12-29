@@ -1111,6 +1111,8 @@ function renderStructured(
 
 export interface AssembleTurnPromptsInput extends AssemblePromptInput {
   readonly handoffSource?: Message;
+  /** Deterministic structured handoff brief (<= 1600 chars, zero extra model calls). */
+  readonly handoffBrief?: string;
   readonly optionalChars?: number;
   readonly tracking?: { suggestRecall?: boolean; previous?: ContextCoverage; through: number; recallable: boolean };
   readonly recalledSeqs?: readonly number[];
@@ -1200,8 +1202,11 @@ export function assembleTurnPrompts(input: AssembleTurnPromptsInput): AssembledT
   const handoff = input.handoffSource;
   if (handoff) {
     const included = windowed.messages.some(w => w.message.seq === handoff.seq && !w.truncated);
-    const note = '已切换到新会话。上次本人回复 #' + handoff.seq + ' 仅供参考，核对当前状态，不要重放旧操作。' +
-      (included ? '' : '\n[上次回复摘录]\n' + truncateHeadTail(handoff.content, Math.min(1600, Math.floor(budgetChars / 5))));
+    const brief = input.handoffBrief?.trim();
+    const note = brief
+      ? '已切换到新会话。以下结构化交接材料基于当前讨论室确定性状态生成，请核对当前工作区状态，不要重放已完成的操作。\n' + brief
+      : '已切换到新会话。上次本人回复 #' + handoff.seq + ' 仅供参考，核对当前状态，不要重放旧操作。' +
+        (included ? '' : '\n[上次回复摘录]\n' + truncateHeadTail(handoff.content, Math.min(1600, Math.floor(budgetChars / 5))));
     input = { ...input, taskInstruction: [input.taskInstruction, note].filter(Boolean).join('\n') };
   }
   const tracking = input.tracking;

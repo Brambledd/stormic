@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 let worker;
 let queue = Promise.resolve();
 
@@ -28,19 +29,19 @@ async function renderBlock(block, updateLayout) {
   const label = block.querySelector('.code-head span');
   const source = pre.textContent;
   if (source.length > 50000) {
-    label.textContent = 'Mermaid · 图表过大，已显示源码';
+    label.textContent = t('Mermaid · 图表过大，已显示源码');
     return;
   }
-  label.textContent = 'Mermaid · 正在绘制';
+  label.textContent = t('Mermaid · 正在绘制');
   try {
     const result = await renderSvg(source);
     if (!result) {
-      label.textContent = 'Mermaid · 无法解析，请检查语法';
+      label.textContent = t('Mermaid · 无法解析，请检查语法');
       return;
     }
     // Keep untrusted SVG out of the conversation DOM, including links and styles.
     const image = new Image();
-    image.alt = 'Mermaid 图表';
+    image.alt = t('Mermaid 图表');
     image.width = Math.ceil(result.width);
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(result.svg);
     await image.decode();
@@ -49,11 +50,11 @@ async function renderBlock(block, updateLayout) {
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'code-copy';
-    toggle.textContent = '查看源码';
+    toggle.textContent = t('查看源码');
     toggle.addEventListener('click', () => updateLayout(() => {
       pre.hidden = !pre.hidden;
       image.hidden = !pre.hidden;
-      toggle.textContent = pre.hidden ? '查看源码' : '查看图表';
+      toggle.textContent = pre.hidden ? t('查看源码') : t('查看图表');
     }));
     updateLayout(() => {
       label.textContent = 'Mermaid';
@@ -62,7 +63,7 @@ async function renderBlock(block, updateLayout) {
       pre.after(image);
     });
   } catch {
-    label.textContent = 'Mermaid · 渲染失败，已显示源码';
+    label.textContent = t('Mermaid · 渲染失败，已显示源码');
   }
 }
 

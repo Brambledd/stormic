@@ -1,3 +1,4 @@
+import { riskPolicy, type SkipReason } from './memory-relevance.js';
 import { decisionCandidate } from './decision-candidate.js';
 import { RiskIndex, RULE_VERSION } from './memory-association.js';
 import { buildAssociationQuery } from './memory-query.js';
@@ -224,7 +225,8 @@ function appliesTo(condition: AppliesWhen | undefined, query: string): boolean {
   return values.size === 1 && values.has(expected);
 }
 
-export interface Hit { entry: Entry; match: string; aliasId?: string }
+export interface Hit { entry: Entry; match: string; aliasId?: string; associated?: boolean; byCode?: boolean }
+interface SimulationFilter { priority(entry: Entry): number; deadline: number }
 export class MemoryState {
   readonly entries = new Map<string, Entry>();
   readonly requests = new Map<string, string>();
@@ -243,11 +245,13 @@ export class MemoryState {
   constructor(cwd?: string) { this.cwd = cwd; }
 
   associations(root: string, query: string, canRead: (sessionId: string) => boolean,
-      direct?: ReadonlySet<string>) {
-    const deadline = performance.now() + 50;
-    const { original, explicit, inferred } = buildAssociationQuery(query);
-    if (!explicit.includes('load.all') ||
-        !(explicit.includes('memory.peak') || inferred.includes('memory.peak'))) return [];
+      direct?: ReadonlySet<string>, simulation?: { deadline: number; remaining: number; stats: RecallStats; reasons: Set<SkipReason> }) {
+    const deadline = simulation?.deadline ?? performance.now() + 50;
+    if (!simulation) {
+      const { explicit, inferred } = buildAssociationQuery(query);
+      if (!explicit.includes('load.all') ||
+          !(explicit.includes('memory.peak') || inferred.includes('memory.peak'))) return [];
+    }
     let index = this.risks.get(root);
     if (index?.ruleVersion !== RULE_VERSION) {
       // Backfill once from the replayed state. Off mode does no concept extraction.
@@ -255,13 +259,30 @@ export class MemoryState {
       this.risks.set(root, index);
     }
     if (!index.backfill(root, deadline)) return [];
-    return index.lookup(original, (id, revision) => {
+    return index.lookup(query, (id, revision) => {
       if (direct?.has(id)) return false;
       const item = this.entries.get(id);
-      return item?.root === root && item.status === 'active' && item.revision === revision &&
-        appliesTo(item.appliesWhen, original) && (!item.source ||
-          (!!this.cwd && canRead(item.source.sessionId) && !!readEvidence(this.cwd, item.source)));
-    }, deadline);
+      if (!item || item.root !== root || item.status !== 'active' || item.revision !== revision) return false;
+      if (item.source && (!this.cwd || !canRead(item.source.sessionId) || !readEvidence(this.cwd, item.source))) {
+        simulation?.reasons.add('source');
+        return false;
+      }
+      if (!appliesTo(item.appliesWhen, query)) {
+        simulation?.reasons.add('condition');
+        return false;
+      }
+      return true;
+    }, deadline, simulation && {
+      remaining: simulation.remaining,
+      size: id => {
+        const entry = this.entries.get(id)!;
+        return memoryLine(entry.type, entry.content, entry).length + 1;
+      },
+      skip: reason => {
+        if (reason === 'budget') simulation.stats.oversized++;
+        simulation.reasons.add(reason);
+      },
+    });
   }
 
   // Check the whole topic, including siblings outside the search results.
@@ -349,7 +370,7 @@ export class MemoryState {
   // Resolve active and superseded IDs together before either list is truncated.
   // An empty map means the explicit code failed closed. Null permits ordinary search.
   resolveCodes(root: string, query: string, visible: (entry: Entry) => boolean,
-      stats?: Pick<RecallStats, 'conditionSkipped'>) {
+      stats?: Pick<RecallStats, 'conditionSkipped'>, deadline?: number) {
     const bounded = query.slice(0, 2001).normalize('NFKC').replace(/[\p{Pd}−]/gu, '-');
     const truncated = /[a-z0-9_./\\-]/i.test(bounded[2000] ?? '');
     const text = key(bounded.slice(0, 2000)).replace(/(?:env(?:ironment)?|环境)\s*[:=]\s*[a-z0-9_-]+/g, ' ');
@@ -363,9 +384,43 @@ export class MemoryState {
     let explicit = numbered || (text.match(/[a-z0-9_-]+/g) ?? []).some(fragment =>
       [...(this.codes.get(fragment) ?? [])].some(id => this.entries.get(id)?.root === root));
     for (const token of new Set(codeTokens(complete))) {
+      if (deadline !== undefined && performance.now() >= deadline) return new Map<string, Hit>();
       if (numbered && !/\d{2,}/.test(token)) continue;
+      const reference = /编号|代号|项目|决定|选型|现在|怎么接|走哪|路线|替代|方案/u.test(query);
+      if (!reference && !/\d/.test(token) && (token.length < 3 || /什么意思|含义|全称|缩写|解释|定义|是什么/.test(query))) continue;
       const endpoints = new Map<string, Hit>();
-      for (const id of this.codes.get(token) ?? []) {
+      const registered = new Set(this.codes.get(token));
+      if (reference && /^[a-z]{4,}$/.test(token)) {
+        for (const index of [this.index, this.supersededIndex]) {
+          for (const id of index.get(token) ?? []) {
+            if (deadline !== undefined && performance.now() >= deadline) return new Map<string, Hit>();
+            const item = this.entries.get(id)!;
+            if (item.type === 'decision' && codeTokens(item.content).includes(token.toUpperCase())) registered.add(id);
+          }
+        }
+      }
+      // An edited incident can lose all of its original keywords. Only a
+      // standalone leading ID is an identifier. Incidental mentions, paths
+      // and numbers owned by a decision must not provide a second route.
+      if (/^[a-z]{1,3}[-_]?\d{2,}$/.test(token) &&
+          ![...registered].some(id => this.entries.get(id)?.root === root)) {
+        let incident: Entry | undefined;
+        for (const id of this.index.get(token) ?? []) {
+          if (deadline !== undefined && performance.now() >= deadline) return new Map<string, Hit>();
+          const item = this.entries.get(id)!;
+          if (item.root !== root || (item.type !== 'lesson' && item.type !== 'dead_end') ||
+              !key(item.content).startsWith(token + ' ')) continue;
+          if (incident) { incident = undefined; break; }
+          incident = item;
+        }
+        if (incident && visible(incident)) {
+          if (appliesTo(incident.appliesWhen, query)) {
+            resolved.set(incident.id, { entry: incident, match: '编号匹配', byCode: true });
+          } else if (stats) stats.conditionSkipped = true;
+        }
+      }
+      for (const id of registered) {
+        if (deadline !== undefined && performance.now() >= deadline) return new Map<string, Hit>();
         const entry = this.entries.get(id)!;
         if (entry.root !== root) continue;
         explicit = true;
@@ -376,7 +431,7 @@ export class MemoryState {
           continue;
         }
         const current = chain.current;
-        endpoints.set(current.id, { entry: current, match: '编号匹配', aliasId: id === current.id ? undefined : id });
+        endpoints.set(current.id, { entry: current, match: '编号匹配', byCode: true, aliasId: id === current.id ? undefined : id });
       }
       if (endpoints.size === 1) {
         for (const [id, hit] of endpoints) resolved.set(id, hit);
@@ -387,7 +442,7 @@ export class MemoryState {
 
   search(root: string, query: string, limit = 5,
       visible: (entry: Entry) => boolean = () => true, stats?: RecallStats,
-      codes = this.resolveCodes(root, query, visible, stats)): Hit[] {
+      codes = this.resolveCodes(root, query, visible, stats), filter?: SimulationFilter): Hit[] {
     const matches = new Map<string, number>();
     const words = terms(query.slice(0, 2000));
     const normalized = key(query.slice(0, 2000));
@@ -396,14 +451,16 @@ export class MemoryState {
       const ids = this.index.get(word);
       if (!ids) continue;
       for (const id of ids) {
+        if (filter && performance.now() >= filter.deadline) return [];
         const e = this.entries.get(id)!;
         if (e.root === root && !e.pinned) matches.set(id, (matches.get(id) ?? 0) + 1);
       }
     }
-    const ranked: (Hit & { score: number })[] = [];
+    const ranked: (Hit & { score: number; priority: number })[] = [];
     for (const [id, count] of matches) {
+      if (filter && performance.now() >= filter.deadline) return [];
       const entry = this.entries.get(id)!;
-      if (entry.type === 'decision' && codes) continue;
+      if (codes && (entry.type === 'decision' || codes.has(id))) continue;
       const exact = this.labels.get(id)?.find(t => normalized.includes(t));
       if (!exact && count < threshold) continue;
       if (!visible(entry) || this.hasConflict(entry)) continue;
@@ -411,12 +468,18 @@ export class MemoryState {
         if (stats) stats.conditionSkipped = true;
         continue;
       }
+      const priority = filter?.priority(entry) ?? 0;
+      if (priority < 0) continue;
       const score = count + (exact ? 1000 : 0);
       let i = 0;
-      while (i < ranked.length && (ranked[i]!.score > score ||
-        (ranked[i]!.score === score && ranked[i]!.entry.updatedAt >= entry.updatedAt))) i++;
+      while (i < ranked.length) {
+        const other = ranked[i]!;
+        if (other.priority < priority || (other.priority === priority &&
+            (other.score < score || (other.score === score && other.entry.updatedAt < entry.updatedAt)))) break;
+        i++;
+      }
       if (i >= limit) continue;
-      ranked.splice(i, 0, { entry, score, match: exact || '关键词匹配' });
+      ranked.splice(i, 0, { entry, priority, score, match: exact || '关键词匹配' });
       if (ranked.length > limit) ranked.pop();
     }
     const pins = [...this.pinned].map(id => this.entries.get(id)!).filter(e => e.root === root && visible(e));
@@ -440,6 +503,7 @@ export class MemoryState {
       if (stats) stats.unavailable++;
       return false;
     }, stats),
+    deadline?: number,
   ): Hit[] {
     if (codes) return [...codes.values()].filter(hit => hit.aliasId).slice(0, limit);
     const words = terms(query.slice(0, 2000));
@@ -451,6 +515,7 @@ export class MemoryState {
       const ids = this.supersededIndex.get(word);
       if (!ids) continue;
       for (const id of ids) {
+        if (deadline !== undefined && performance.now() >= deadline) return [];
         const e = this.entries.get(id)!;
         if (e.root === root) matches.set(id, (matches.get(id) ?? 0) + 1);
       }
@@ -458,6 +523,7 @@ export class MemoryState {
     const resolved: (Hit & { score: number })[] = [];
     const seenCurrent = new Set<string>();
     for (const [id, count] of matches) {
+      if (deadline !== undefined && performance.now() >= deadline) return [];
       const exact = this.supersededLabels.get(id)?.find(t => normalized.includes(t));
       // An explicit condition can add multiple terms to a one-token old decision.
       if (!exact && count < threshold && !words.has(key(this.entries.get(id)!.content))) continue;
@@ -709,12 +775,41 @@ export interface RecallStats {
   oversized: number;
 }
 
+/** Keep experimental content out of room state and both provider input formats. */
 export function recallMemories(cwd: string, root: string, query: string,
-    stats?: RecallStats, canReadSource?: (sessionId: string) => boolean) {
-  let remaining = 1500;
-  const hits: { id: string; revision: number; pinned: boolean; line: string; match: string; aliasId?: string; conditional?: boolean }[] = [];
-  const seenIds = new Set<string>();
+    stats?: RecallStats, canReadSource?: (sessionId: string) => boolean,
+    observe?: (added: number, timedOut: boolean) => void) {
   const state = readMemories(cwd);
+  // Only reuse decisions within this synchronous probe. Dispatch always rechecks
+  // live visibility. A later turn cannot inherit a previously allowed source.
+  const checked = new Map<string, boolean>();
+  const check = observe && canReadSource ? (session: string) => {
+    const allowed = canReadSource(session);
+    checked.set(session, allowed);
+    return allowed;
+  } : canReadSource;
+  const baseline = packMemories(collectMemories(state, cwd, root, query, stats, check), stats);
+  if (observe && canReadSource) {
+    try {
+      const deadline = performance.now() + 50;
+      const reasons = new Set<SkipReason>();
+      const policy = riskPolicy(query, reasons);
+      if (!policy.evaluate) {
+        observe(0, false);
+        return baseline;
+      }
+      const readable = (id: string) => checked.get(id) ?? check!(id);
+      const { selected, timedOut } = simulateSelection(state, cwd, root, query, readable, deadline, policy, reasons);
+      const sent = new Set(baseline.map(hit => hit.id));
+      observe(selected.filter(hit => hit.match === '风险联想' && !sent.has(hit.id)).length, timedOut);
+    } catch { /* Observation cannot abort a real turn or change its direct hits. */ }
+  }
+  return baseline;
+}
+
+function collectMemories(state: MemoryState, cwd: string, root: string, query: string,
+    stats?: RecallStats, canReadSource?: (sessionId: string) => boolean,
+    filter?: SimulationFilter) {
   const canAccess = (entry: Entry) =>
     !entry.source || ((!canReadSource || canReadSource(entry.source.sessionId)) && !!readEvidence(cwd, entry.source));
 
@@ -723,13 +818,22 @@ export function recallMemories(cwd: string, root: string, query: string,
     if (stats) stats.unavailable++;
     return false;
   };
-  const codes = state.resolveCodes(root, query, visible, stats);
-  const direct = state.search(root, query, 5, visible, stats, codes);
-  const candidates = codes
+  const codes = state.resolveCodes(root, query, visible, stats, filter?.deadline);
+  const direct = state.search(root, query, 5, visible, stats, codes, filter);
+  if (filter && performance.now() >= filter.deadline) return [];
+  return codes
     ? [...direct.filter(h => h.entry.pinned), ...[...codes.values()].slice(0, 5),
         ...direct.filter(h => !h.entry.pinned && !codes.has(h.entry.id))]
-    : [...direct, ...state.resolveSupersededDecisions(root, query, 5, canAccess, stats, codes)];
-  for (const { entry, match, aliasId } of candidates) {
+    : [...direct, ...state.resolveSupersededDecisions(root, query, 5, canAccess, stats, codes, filter?.deadline)];
+}
+
+const MEMORY_BUDGET = 1500;
+
+function packMemories(candidates: Hit[], stats?: RecallStats) {
+  let remaining = MEMORY_BUDGET;
+  const hits: { id: string; revision: number; pinned: boolean; line: string; match: string; aliasId?: string; conditional?: boolean }[] = [];
+  const seenIds = new Set<string>();
+  for (const { entry, match, aliasId, associated, byCode } of candidates) {
     const { id, revision, pinned } = entry;
     if (seenIds.has(id)) continue;
     const line = memoryLine(entry.type, entry.content, entry);
@@ -738,9 +842,86 @@ export function recallMemories(cwd: string, root: string, query: string,
     seenIds.add(id);
     // Keep file paths and labels out of persistent turn diagnostics.
     hits.push({ id, revision, pinned, line, aliasId, conditional: !!entry.appliesWhen,
-      match: pinned ? '常驻' : match === '关键词匹配' || match === '编号匹配' ? match : '主题或文件匹配' });
+      match: pinned ? '常驻' : associated ? '风险联想' : byCode ? '编号匹配' :
+        match === '关键词匹配' ? match : '主题或文件匹配' });
   }
   return hits;
+}
+
+// Read-only audit of a proposed synthesis. Never cache the verdict: a source
+// can disappear without a revision change. Distinct messages are not proof
+// of independent events, and prompt inclusion says nothing about adoption.
+export function inspectExperience(cwd: string, root: string, query: string,
+    dependencies: readonly Pick<Entry, 'id' | 'revision'>[], canRead: (sessionId: string) => boolean,
+    promptHits: readonly Pick<Entry, 'id' | 'revision'>[]) {
+  if (!dependencies.length) return;
+  try {
+    const state = readMemories(cwd);
+    const sources = new Set<string>();
+    const matches = new Set<string>();
+    for (const { id, revision } of dependencies) {
+      const item = state.entries.get(id);
+      if (!item || item.root !== root || item.revision !== revision || item.status !== 'active' ||
+          (item.type !== 'lesson' && item.type !== 'dead_end') || !appliesTo(item.appliesWhen, query)) return;
+      const source = item.source;
+      if (!source || !canRead(source.sessionId) || !readEvidence(cwd, source)) return;
+      sources.add(JSON.stringify([source.sessionId, source.messageId]));
+      if (promptHits.some(hit => hit.id === id && hit.revision === revision)) matches.add(id);
+    }
+    return { sourceCount: sources.size, promptMatches: matches.size, adoption: 'unknown', outcome: 'unknown' } as const;
+  } catch {
+    // Permission and journal failures must not expose partial summaries.
+    return;
+  }
+}
+
+/** Compare a hypothetical selection with direct recall. Never pass this result to an adapter. */
+export function simulateRecall(cwd: string, root: string, query: string,
+    canRead: (sessionId: string) => boolean, deadline = performance.now() + 50) {
+  if (performance.now() >= deadline) {
+    return { direct: [], selected: [], reasons: ['timeout'], budgetDropped: 0, timedOut: true };
+  }
+  const state = readMemories(cwd);
+  const reasons = new Set<SkipReason>();
+  const policy = riskPolicy(query, reasons);
+  return simulateSelection(state, cwd, root, query, canRead, deadline, policy, reasons);
+}
+
+function simulateSelection(state: MemoryState, cwd: string, root: string, query: string,
+    canRead: (sessionId: string) => boolean, deadline: number, policy: ReturnType<typeof riskPolicy>, reasons: Set<SkipReason>) {
+  const stats: RecallStats = { unavailable: 0, oversized: 0 };
+  const readable = (id: string) => performance.now() < deadline && canRead(id);
+  const candidates = collectMemories(state, cwd, root, query, stats, readable, { priority: policy.priority, deadline });
+  const priority = (hit: Hit) => hit.byCode ? 2 : policy.priority(hit.entry);
+  candidates.sort((a, b) => priority(b) - priority(a));
+  const direct = packMemories(candidates);
+  // Count a direct incident in the same two slots as an index hit. Excluding
+  // it before ranking can turn a tie for second into two arbitrary additions.
+  const retained = candidates.filter(hit => priority(hit) > 0);
+  const seen = new Set(retained.map(hit => hit.entry.id));
+  const selected = packMemories(retained, stats);
+  const remaining = MEMORY_BUDGET - selected.reduce((sum, hit) => sum + (hit.pinned ? 0 : hit.line.length + 1), 0);
+  const extra: Hit[] = [];
+  if (policy.evaluate && performance.now() < deadline) {
+    const suggestions = state.associations(root, query, readable, seen, {
+      deadline, reasons, remaining, stats,
+    });
+    for (const { id, revision } of suggestions) {
+      const entry = state.entries.get(id);
+      if (entry?.revision !== revision || policy.priority(entry) < 0) continue;
+      const original = candidates.find(hit => hit.entry.id === id);
+      extra.push(original ?? { entry, match: '风险联想', associated: true });
+    }
+  }
+  selected.push(...packMemories(extra));
+  const timedOut = performance.now() >= deadline;
+  if (timedOut) reasons.add('timeout');
+  if (stats.unavailable) reasons.add('source');
+  if (stats.conditionSkipped) reasons.add('condition');
+  if (stats.oversized) reasons.add('budget');
+  if (!selected.length && !reasons.size) reasons.add('no_match');
+  return { direct: timedOut ? [] : direct, selected: timedOut ? [] : selected,
+    reasons: [...reasons], budgetDropped: stats.oversized, timedOut };
 }
 
 export function suggestMemory(message: Message): Pick<MemoryInput, 'content'|'type'|'files'> | undefined {

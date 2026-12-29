@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const sdk = process.env.ANDROID_HOME || join(process.env.LOCALAPPDATA || homedir(), 'Brainstormic', 'android-sdk');
@@ -39,6 +39,10 @@ mkdirSync(stagedAssets, { recursive: true });
 cpSync('assets', stagedAssets, { recursive: true });
 cpSync('../src/web/public/markdown.js', join(stagedAssets, 'markdown.js'));
 cpSync('../src/web/public/vendor/katex', join(stagedAssets, 'vendor', 'katex'), { recursive: true });
+const i18n = '../src/web/public/modules/i18n.js';
+if (existsSync(i18n)) cpSync(i18n, join(stagedAssets, 'modules', 'i18n.js'));
+// Resolve the packaged module graph here, before a missing import can strand the WebView at startup.
+await import(pathToFileURL(join(stagedAssets, 'markdown.js')).href);
 android('aapt2', 'compile', '--dir', 'res', '-o', join(dir, 'res.zip'));
 android('aapt2', 'link', '-I', platform, '--manifest', 'AndroidManifest.xml', '-o', unsigned, join(dir, 'res.zip'));
 java('javac', '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-bootclasspath', join(tools, 'core-lambda-stubs.jar') + delimiter + platform,

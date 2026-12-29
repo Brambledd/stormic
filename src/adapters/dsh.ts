@@ -54,6 +54,7 @@ export class DshRun {
   private failure?: string;
   private usage?: TokenUsage;
   private completed = false;
+  private missingStep = false;
 
   accept(raw: unknown): AgentEvent | undefined {
     if (!raw || typeof raw !== 'object') return;
@@ -73,14 +74,29 @@ export class DshRun {
         if (typeof e.callId === 'string') return { type: 'tool_end', callId: e.callId };
         break;
       case 'status':
-        if (e.phase === 'step_end' && e.usage && typeof e.usage === 'object') {
-          const u = e.usage as TokenUsage;
-          const count = (v?: number) => typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+        if (e.phase === 'step_end') {
+          // dsh-headless emits uncached input and separate read/write counts.
+          const u = e.usage as (TokenUsage & { cacheReadTokens?: number; cacheWriteTokens?: number;
+            reasoningTokens?: number }) | undefined;
+          const valid = (v?: number): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+          if (!u || ![u.inputTokens, u.outputTokens, u.totalTokens].some(valid)) {
+            this.missingStep = true;
+            break;
+          }
+          const count = (v?: number) => valid(v) ? v : 0;
+          const prev = this.usage;
+          const sum = (a?: number,b?: number) => !valid(b) || (prev && !valid(a)) ? undefined : count(a) + b;
           const input = count(u.inputTokens), output = count(u.outputTokens);
+          const separate = valid(u.cacheReadTokens) && (!prev || prev.cacheAccounting === 'separate');
           this.usage = {
-            inputTokens: count(this.usage?.inputTokens) + input,
-            outputTokens: count(this.usage?.outputTokens) + output,
-            totalTokens: count(this.usage?.totalTokens) + (count(u.totalTokens) || input + output),
+            cacheAccounting: separate ? 'separate' : 'unknown',
+            cachedInputTokens: sum(prev?.cachedInputTokens,u.cacheReadTokens ?? u.cachedInputTokens),
+            cacheCreationTokens: sum(prev?.cacheCreationTokens,u.cacheWriteTokens),
+            thinkingTokens: sum(prev?.thinkingTokens,u.reasoningTokens ?? u.thinkingTokens),
+            inputTokens: count(prev?.inputTokens) + input,
+            outputTokens: count(prev?.outputTokens) + output,
+            totalTokens: count(prev?.totalTokens) + (valid(u.totalTokens) ? u.totalTokens :
+              input + output + count(u.cacheReadTokens) + count(u.cacheWriteTokens)),
           };
         }
         if (e.phase === 'turn_end') {
@@ -107,7 +123,7 @@ export class DshRun {
       events.push({ type: 'error', message: missing ? 'DSH 会话不存在' : failure });
     }
     if (!aborted && !failure && this.answer) events.push({ type: 'text_delta', text: this.answer });
-    events.push({ type: 'done', usage: this.usage, exitCode: code, stderr: stderr || undefined });
+    events.push({ type: 'done', usage: this.usage && (aborted || failure || this.missingStep) ? { ...this.usage, quality: 'partial' } : this.usage, exitCode: code, stderr: stderr || undefined });
     return events;
   }
 }

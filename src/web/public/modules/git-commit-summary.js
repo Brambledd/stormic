@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 function clipUtf16(text, maxUnits) {
   const s = String(text || '');
   if (s.length <= maxUnits) return s;
@@ -47,14 +48,14 @@ const AREA_RULES = [
 function classifyFileArea(relPath) {
   const norm = normalizeRepoPath(relPath);
   for (const rule of AREA_RULES) {
-    if (rule.re.test(norm)) return rule.label;
+    if (rule.re.test(norm)) return t(rule.label);
   }
   const parts = norm.split('/').filter(Boolean);
   if (parts.length >= 2) {
     if ((parts[0] === 'packages' || parts[0] === 'apps' || parts[0] === 'src') && parts[1]) {
-      return `${parts[1]} 模块`;
+      return `${parts[1]} ${t('模块')}`;
     }
-    return `${parts[0]} 模块`;
+    return `${parts[0]} ${t('模块')}`;
   }
   const base = parts[0] || norm;
   return base.replace(/\.[^.]+$/, '') || base;
@@ -66,14 +67,14 @@ export function summarizeStagedFiles(files) {
 
   const allAdded = list.every((f) => f.kind === 'added');
   const allDeleted = list.every((f) => f.kind === 'deleted');
-  const verb = allAdded ? '新增' : allDeleted ? '清理' : '更新';
+  const verb = allAdded ? t('新增') : allDeleted ? t('清理') : t('更新');
 
   const areaCounts = new Map();
   for (const f of list) {
     const area = classifyFileArea(f.path);
     areaCounts.set(area, (areaCounts.get(area) || 0) + 1);
   }
-  const secondaryAreas = new Set(['自动化测试', '项目文档']);
+  const secondaryAreas = new Set([t('自动化测试'), t('项目文档')]);
   const sortedAreas = [...areaCounts.entries()]
     .sort((a, b) => {
       const aSec = secondaryAreas.has(a[0]) ? 1 : 0;
@@ -87,7 +88,7 @@ export function summarizeStagedFiles(files) {
   if (primary.length === 1) {
     return smartTrimLength(`${verb}${/^[A-Za-z0-9]/.test(primary[0]) ? ' ' : ''}${primary[0]}`, MAX_SUBJECT_LEN);
   }
-  return smartTrimLength(`${verb}${/^[A-Za-z0-9]/.test(primary[0]) ? ' ' : ''}${primary[0]}与${primary[1]}`, MAX_SUBJECT_LEN);
+  return smartTrimLength(`${verb}${/^[A-Za-z0-9]/.test(primary[0]) ? ' ' : ''}${primary[0]}${t('与')}${primary[1]}`, MAX_SUBJECT_LEN);
 }
 
 // A note describes a whole group. Both endpoints must match for every file.
@@ -115,7 +116,7 @@ export function buildCommitMessageSuggestion({ planFiles = [], messages = [], he
   const fallback = summarizeStagedFiles([...remaining.values()]);
   if (!topics.size) return { text: fallback, fromSession: false };
   const details = [...topics];
-  if (fallback) details.push(fallback + '（' + remaining.size + ' 个文件）');
+  if (fallback) details.push(fallback + '（' + remaining.size + t(' 个文件）'));
   const title = details.length === 1 ? details[0] : summarizeStagedFiles(planFiles);
   return { text: details.length === 1 ? title : title + '\n\n- ' + details.slice(0, 12).join('\n- '), fromSession: true };
 }

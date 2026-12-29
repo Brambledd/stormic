@@ -26,6 +26,9 @@ stormic.config.*.json
 
 # Keep planning drafts and generated reports local. Leave shared docs visible.
 /.dev-notes/
+/.alma-snapshots/
+/association-corpus-[0-9]*.jsonl
+/association-glm-[0-9]*.json
 /PLAN.md
 /*_PLAN.md
 /*_P[0-9]*.md
@@ -42,6 +45,8 @@ stormic.config.*.json
 /benchmarks/
 /tests/*
 !/tests/*.unit.test.ts
+!/tests/association-independent.mjs
+!/tests/association-recheck.mjs
 !/tests/commit-summary.test.ts
 !/tests/context-guards-vote.test.ts
 !/tests/folder-picker.test.ts
@@ -54,6 +59,7 @@ stormic.config.*.json
 /scripts/smoke*.mjs
 /scripts/integration*.mjs
 /scripts/*-browser.mjs
+!/scripts/decision-memory-browser.mjs
 /scripts/bench*.mjs
 !/tests/room-execution.test.ts
 !/tests/web-hardening.test.ts
@@ -65,7 +71,9 @@ stormic.config.*.json
 !/scripts/e2e-worktrees.mjs
 !/scripts/workflow-browser.mjs
 !/scripts/discussion-browser.mjs
+!/scripts/language-browser.mjs
 !/scripts/goal-browser.mjs
+!/scripts/analytics-browser.mjs
 !/scripts/timeline-browser.mjs
 .brainstormic-*.tmp
 .stormic-*.tmp
