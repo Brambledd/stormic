@@ -1,2 +1,5 @@
+packages:
+  - experiments/cordis
+
 allowBuilds:
   esbuild: true

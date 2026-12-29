@@ -1,0 +1,8 @@
+{
+  "name": "@stormic/cordis-experiment",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.0.4"
+  }
+}
