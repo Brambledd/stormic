@@ -6,5 +6,6 @@
     "allowJs": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["./*.ts", "../../tests/cordis-*.unit.test.ts", "../../scripts/cordis-fixture.ts"]
+  "include": ["./*.ts", "../../tests/cordis-*.unit.test.ts", "../../scripts/cordis-fixture.ts"],
+  "exclude": ["node_modules"]
 }
