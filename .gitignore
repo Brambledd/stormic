@@ -29,6 +29,7 @@ stormic.config.*.json
 /.alma-snapshots/
 /association-corpus-[0-9]*.jsonl
 /association-glm-[0-9]*.json
+/docs/superpowers/plans/
 /PLAN.md
 /*_PLAN.md
 /*_P[0-9]*.md
