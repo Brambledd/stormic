@@ -11,6 +11,7 @@ desktop/release/
 /tsnet/files/
 .brainstormic/
 .stormic/
+stormic-session-*.zip
 .agents/
 .codex/
 brainstormic.config.json
@@ -24,7 +25,8 @@ stormic.config.*.json
 !.env.example
 *.log
 
-# Keep planning drafts and generated reports local. Leave shared docs visible.
+# Local-only test scripts, live model runs, drafts and reports go under .dev-notes/.
+# See AGENTS.md before adding test exceptions below.
 /.dev-notes/
 /.alma-snapshots/
 /association-corpus-[0-9]*.jsonl

@@ -677,7 +677,7 @@ export function confirmImpact(title, body, action) {
 }
 
 // Isolated compaction calls neither measure nor reset a member's live window.
-export function roomContextPressure() {
+export function roomContextPressure(now = Date.now()) {
   const latest = state.messages.findLast(m =>
     m.role === 'agent' && !m.meta?.compactionOutput && m.meta?.diagnostics?.promptSummary);
   const health = state.contextHealth;
@@ -687,7 +687,7 @@ export function roomContextPressure() {
     let maxSample = null;
     let maxGapCount = 0;
     for (const a of agents) {
-      if (typeof a.usageRatio === 'number' && a.usageRatio > maxRatio) {
+      if ((a.sampleExpiresAt == null || a.sampleExpiresAt > now) && typeof a.usageRatio === 'number' && a.usageRatio > maxRatio) {
         maxRatio = a.usageRatio;
         maxSample = a.windowTokens > 0 ? { usedTokens: a.usedTokens, windowTokens: a.windowTokens } : null;
       }
@@ -696,6 +696,11 @@ export function roomContextPressure() {
       }
     }
     const dropped = health.history.projectedDropped || 0;
+    // A snapshot may outlive its measurements in an idle tab.
+    const expiredAlert = health.attentionReason === 'window' && maxRatio < 0.78;
+    const attentionReason = expiredAlert
+      ? health.history.needsCompaction ? 'history' : maxGapCount >= 8 ? 'gaps' : health.history.unfinishedDraft ? 'unfinished' : null
+      : health.attentionReason || null;
     return {
       health,
       latest,
@@ -705,8 +710,8 @@ export function roomContextPressure() {
       maxGapCount,
       unfinished: health.history.unfinishedDraft || null,
       maintenanceRunning: Boolean(health.history.maintenanceRunning),
-      attentionReason: health.attentionReason || null,
-      needsAttention: Boolean(health.needsAttention),
+      attentionReason,
+      needsAttention: Boolean(expiredAlert ? attentionReason : health.needsAttention),
     };
   }
   const marker = state.messages.findLast(m => m.phase === 'session:compaction');

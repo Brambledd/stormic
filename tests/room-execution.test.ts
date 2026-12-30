@@ -1,7 +1,7 @@
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config.js';
 import { CheckpointManager } from '../src/core/checkpoint.js';
 import { BrainstormRoom } from '../src/core/room.js';
@@ -17,6 +17,14 @@ import type {
 } from '../src/core/types.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Writable turns take real checkpoints. Keep their cost independent of the developer's checkout.
+function writableWorkspace() {
+  const cwd = mkdtempSync(join(tmpdir(), 'stormic-turn-'));
+  onTestFinished(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
+  appendFileSync(join(cwd, 'note.txt'), 'baseline\n');
+  return cwd;
+}
 
 interface TurnScript {
   readonly reply?: string;
@@ -189,7 +197,7 @@ describe('BrainstormRoom execution reliability', () => {
       const room = new BrainstormRoom({
         config: configWith(permissionMode, ['claude', 'codex', 'gemini']),
         adapters,
-        cwd: process.cwd(),
+        cwd: writableWorkspace(),
       });
 
       await room.sendUserMessage('@all 请评审');
@@ -219,7 +227,7 @@ describe('BrainstormRoom execution reliability', () => {
   it('does not invoke an adapter after abort during baseline capture', async () => {
     const adapter = new ScriptedAdapter('claude', () => ({ reply: 'unexpected' }));
     const room = new BrainstormRoom({ config: configWith('full', ['claude']),
-      adapters: new Map([['claude', adapter]]), cwd: process.cwd() });
+      adapters: new Map([['claude', adapter]]), cwd: writableWorkspace() });
     const scan = vi.spyOn(CheckpointManager.prototype, 'scanWorkspaceAsync').mockImplementationOnce(async () => {
       room.abortCurrentWave();
       return { entries: new Map(), skipped: [] };
@@ -249,13 +257,16 @@ describe('BrainstormRoom execution reliability', () => {
     const room = new BrainstormRoom({
       config: configWith('full', ['claude', 'codex', 'gemini']),
       adapters,
-      cwd: process.cwd(),
+      cwd: writableWorkspace(),
     });
 
     const wave = room.sendUserMessage('@all 开始');
-    await expect.poll(() => started.length).toBe(1);
-    room.abortCurrentWave();
-    await wave;
+    try {
+      await expect.poll(() => started.length).toBe(1);
+    } finally {
+      room.abortCurrentWave();
+      await wave;
+    }
 
     expect(started).toEqual(['claude']);
   });
@@ -286,7 +297,7 @@ describe('BrainstormRoom execution reliability', () => {
     const room = new BrainstormRoom({
       config: configWith('full', ['claude', 'codex', 'gemini']),
       adapters,
-      cwd: process.cwd(),
+      cwd: writableWorkspace(),
     });
 
     // Establish primary writable session for claude before roundtable
@@ -590,7 +601,7 @@ describe('live admission', () => {
   function pair(mode: PermissionMode) {
     const a = new ScriptedAdapter('claude', () => ({ delayMs: 45, reply: 'FIRST_RESULT' }));
     const b = new ScriptedAdapter('codex', () => ({ reply: 'SECOND_RESULT' }));
-    const room = new BrainstormRoom({ cwd: process.cwd(), config: { ...configWith(mode, ['claude','codex']), fallbackTarget: 'last-responder' },
+    const room = new BrainstormRoom({ cwd: writableWorkspace(), config: { ...configWith(mode, ['claude','codex']), fallbackTarget: 'last-responder' },
       adapters: new Map([['claude', a], ['codex', b]]) });
     return { room, a, b };
   }
@@ -621,7 +632,7 @@ describe('live admission', () => {
 it('blocks stale card retries and unsupported protocol rosters before recording a topic', async () => {
   const a = new ScriptedAdapter('claude', (_, i) => i === 1 ? { fail: 'first' } : { reply: 'ok' },
     undefined, { supportsReadOnly: false });
-  const room = new BrainstormRoom({cwd:process.cwd(), config:configWith('full',['claude']), adapters:new Map([['claude',a]])});
+  const room = new BrainstormRoom({cwd:writableWorkspace(), config:configWith('full',['claude']), adapters:new Map([['claude',a]])});
   await expect(room.runRoundtable('topic')).rejects.toThrow(/只读/);
   await expect(room.runVote('topic',['a','b'])).rejects.toThrow(/只读/);
   expect(room.getMessages()).toHaveLength(0);
@@ -640,7 +651,7 @@ describe('blind phase boundaries', () => {
     const c = new ScriptedAdapter('gemini', () => ({}), undefined, { supportsReadOnly: false });
     const config = configWith('full', ['claude', 'codex', 'gemini']);
     config.agents.forEach(agent => agent.enabled = true);
-    const room = new BrainstormRoom({cwd:process.cwd(), config, adapters:new Map([a,b,c].map(x=>[x.kind,x]))});
+    const room = new BrainstormRoom({cwd:writableWorkspace(), config, adapters:new Map([a,b,c].map(x=>[x.kind,x]))});
     return {room,a,b,c};
   }
   it('binds a quoted note to one live turn and rejects stale or retargeted drafts atomically', async () => {

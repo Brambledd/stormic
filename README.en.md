@@ -43,6 +43,15 @@ First, install and sign in to at least one AI command-line tool on your computer
 
 New workspaces default to **read-only**. To let agents change code, use the permissions button next to the message box and choose **Edit files** (改文件). **Full auto** (全自动) also allows commands to run. Use it only in projects you trust.
 
+### Export a discussion archive
+
+Use the export button in the room toolbar or enter `/export [path.zip]` in the terminal room. For offline export, run `stormic export [sessionId] [path.zip]`. Omitting the ID selects the most recent session. All three entry points create a ZIP named `stormic-session-<sessionId>.zip` by default.
+
+- `session.jsonl` contains the original session log. `snapshot.json` captures the same point in time, including messages, turns, agent states, decisions, goals and per-model token usage. Unsaved empty rooms generate a log from memory.
+- `blobs/` contains only verified images and attachments referenced by this session. `manifest.json` lists the schema version, export time, counts, fork origin and `missingBlobs`. Other branches are excluded.
+
+**Raw archives may contain local paths, credentials and sensitive attachments.** Review them before sharing. Use `/export --redact [path.zip]`, `stormic export [sessionId] [path.zip] --redact` or `GET /api/export?redact=1` to mask known workspace paths and common credential patterns and omit images, attachments and unparseable log lines. Review redacted archives too.
+
 ## From a bug report to a reviewed fix
 
 > If I tap Save twice while offline, I get a duplicate note when I reconnect. How can we prevent that?

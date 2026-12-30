@@ -75,6 +75,61 @@ it('samples the last request only, ignores stale data and invalidates on native 
   expect(currentWindow(sample(), now + 31 * 60000)).toBeUndefined();
 });
 
+it('keeps a last reading after restart and during resume without granting it authority over the next turn', async () => {
+  const { room, open, adapter } = fixture({ autoHandoff: true, dynamicBudget: true });
+  await room.sendUserMessage('@one first');
+  const saved = room.exportSnapshotRecord();
+  const previous = { ...sample(), sampledAt: Date.now() - 30 * 60_000, usedTokens: 99999 };
+  saved.agentStates.one!.windowSample = previous;
+  const resumed = open(saved);
+  const beforeExpiry = resumed.getContextHealth(previous.sampledAt + 30 * 60_000 - 1).agents[0]!;
+  expect(beforeExpiry.sampleExpiresAt).toBe(previous.sampledAt + 30 * 60_000);
+  expect(beforeExpiry.autoHandoffImminent).toBe(true);
+  const checkHistory = (r: BrainstormRoom) => {
+    const health = r.getContextHealth().agents[0]!;
+    expect(health).toMatchObject({ confidence: 'unknown', lastWindowSample: previous,
+      autoHandoffImminent: false, needsAttention: false });
+    expect(health.usageRatio).toBeUndefined();
+  };
+  checkHistory(resumed);
+  let during: SessionRecord | undefined;
+  adapter.invoke = async function* (req) {
+    yield { type: 'session_init', sessionId: req.sessionId ?? 'unexpected' };
+    during = resumed.exportSnapshotRecord();
+    yield { type: 'done', finalText: 'no telemetry' };
+  };
+  await resumed.sendUserMessage('@one second');
+  expect(during).toBeDefined();
+  checkHistory(open(during));
+  const recovered = open(resumed.exportSnapshotRecord());
+  checkHistory(recovered);
+  recovered.resetAgentNativeSession('one');
+  expect(recovered.getContextHealth().agents[0]?.lastWindowSample).toBeUndefined();
+  adapter.invoke = async function* () {
+    yield { type: 'session_init', sessionId: 'thread-1' };
+    yield { type: 'done', finalText: 'compacted', contextCompacted: true };
+  };
+  await resumed.sendUserMessage('@one third');
+  expect(resumed.getContextHealth().agents[0]?.lastWindowSample).toBeUndefined();
+});
+
+it('never shows another thread’s reading on a session switch or a malformed historical sample', async () => {
+  const { room, open, adapter } = fixture({ autoHandoff: false });
+  await room.sendUserMessage('@one first');
+  const previous = room.exportSnapshotRecord();
+  const slot = previous.agentStates.one!;
+  slot.windowSample = undefined;
+  slot.lastWindowSample = { ...sample(), usedTokens: 100001 };
+  expect(open(previous).getContextHealth().agents[0]?.lastWindowSample).toBeUndefined();
+  adapter.invoke = async function* () {
+    yield { type: 'session_init', sessionId: 'replacement' };
+    yield { type: 'done', finalText: 'new thread' };
+  };
+  await room.sendUserMessage('@one next');
+  expect(room.exportSnapshotRecord().agentStates.one?.sessionId).toBe('replacement');
+  expect(room.getContextHealth().agents[0]?.lastWindowSample).toBeUndefined();
+});
+
 it('never rotates from cumulative billing, stale samples or invalidated native telemetry', async () => {
   const { room, adapter, calls } = fixture({ autoHandoff: true, dynamicBudget: true });
   adapter.invoke = async function* (req) {

@@ -1370,7 +1370,11 @@ export function bindInspectorEvents() {
 
   el.btnDoctor.addEventListener('click', () => void runDoctorCheck(false));
   el.btnExport.addEventListener('click', () => {
-    window.location.href = '/api/export?' + viewParams();
+    // Keep this a native download. The desktop shell blocks page navigation.
+    const link = document.createElement('a');
+    link.href = '/api/export?' + viewParams();
+    link.download = 'stormic-session-' + state.sessionId + '.zip';
+    link.click();
   });
   el.btnClearLog.addEventListener('click', clearTelemetry);
 

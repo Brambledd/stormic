@@ -8,7 +8,9 @@ import { detectCodexHookReadiness } from '../adapters/codex-capabilities.js';
 import { loadConfig } from '../core/config.js';
 import { detectAgyHookReadiness, ensureAdapterHooks, type HookInstallScope } from '../core/hooks.js';
 import { BrainstormRoom } from '../core/room.js';
-import { exportSessionMarkdown, SessionStore } from '../core/store.js';
+import { SessionStore } from '../core/store.js';
+import { exportSessionArchive } from '../core/session-export.js';
+import { saveSessionArchive } from './session-export.js';
 import type { BrainstormConfig, FallbackTargetPolicy, PermissionMode } from '../core/types.js';
 import { startWebServer } from '../web/server.js';
 import { ansi, colorAgent } from './ansi.js';
@@ -29,6 +31,7 @@ interface CliArgs {
   phone?: boolean;
   open?: boolean;
   detect?: boolean;
+  redact?: boolean;
   hookAgent?: 'codex' | 'agy' | 'all';
   hookScope?: HookInstallScope;
   help: boolean;
@@ -54,6 +57,10 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
       result.open = arg === '--open';
     } else if (arg === '--detect') {
       result.detect = true;
+    } else if (arg === '--redact') {
+      result.redact = true;
+    } else if (arg.startsWith('--redact')) {
+      throw new Error('请使用 --redact，无需额外参数。');
     } else if (arg === '--allow-edit') {
       result.allowEdit = true;
     } else if (arg === '--permission' && argv[i + 1]) {
@@ -112,7 +119,7 @@ ${ansi.bold('用法：')}
   stormic hooks [status|install]     查看或安装步间实时插话 Hook（支持 --agent / --scope）
   stormic sessions                   列出历史讨论会话
   stormic resume [sessionId]         恢复最近一次或指定 ID 的讨论会话
-  stormic export [sessionId] [out]   将历史会话导出为 Markdown 纪要
+  stormic export [sessionId] [out.zip] [--redact]  导出日志、快照和附件（脱敏时省略附件和图片）
 
 ${ansi.bold('选项：')}
   --cwd <dir>                             指定讨论所围绕的工作目录（默认当前目录）
@@ -277,20 +284,13 @@ async function main(): Promise<void> {
   }
 
   if (cli.subcommand === 'export') {
-    const sessions = store.listSessions();
-    const targetId = cli.positionals[0] ?? sessions[0]?.id;
+    const targetId = cli.positionals[0] ?? store.listSessions()[0]?.id;
     if (!targetId) {
       console.log(ansi.yellow('未找到可导出的会话。'));
       return;
     }
-    const record = store.loadSession(targetId);
-    if (!record) {
-      console.log(ansi.red(`会话不存在：${targetId}`));
-      return;
-    }
-    const outFile = resolve(cli.cwd, cli.positionals[1] ?? `${targetId}.md`);
-    writeFileSync(outFile, exportSessionMarkdown(record), 'utf-8');
-    console.log(ansi.green(`✔ 已导出至：${outFile}`));
+    const archive = exportSessionArchive(cli.cwd, store.readForExport(targetId), cli.redact);
+    await saveSessionArchive(cli.cwd, archive, cli.positionals[1]);
     return;
   }
 

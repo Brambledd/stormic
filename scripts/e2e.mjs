@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appendFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { withFixture, runBrowser, fixtureInput } from './e2e-fixture.mjs';
 import { verifyWorkflow, verifyParallelWorkflow, verifyReviewWorkflow, verifyWorkflowPresets } from './workflow-browser.mjs';
 
@@ -217,16 +217,21 @@ await withFixture('room', async ({ dir, shotsDir, gates, release, waitForSignal 
     await draftInput.fill('');
     await page.locator('#btn-brief-trigger').click();
     assert.ok(await page.locator('#brief-input').isHidden());
-    assert.ok(await page.locator('#tray-compact').isHidden());
-    await page.locator('#tray-context summary').click();
+    assert.ok(await page.locator('#brief-popover:modal').isVisible());
+    assert.ok(await page.locator('#tray-compact').isVisible());
     assert.ok(await page.locator('#tray-compact').isDisabled());
-    await page.locator('#tray-brief summary').click();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#brief-tab').getAttribute('aria-selected'), 'true');
     await page.locator('#brief-input').fill('尚未保存的约束');
+    await page.locator('#usage-tab').click();
     await page.keyboard.press('Escape');
+    assert.ok(await page.locator('#btn-brief-trigger:focus').isVisible());
     await page.locator('#btn-brief-trigger').click();
     assert.match(await page.locator('#tray-brief-preview').innerText(), /未保存/);
-    await page.locator('#tray-brief summary').click();
+    await page.locator('#brief-tab').click();
     assert.equal(await page.locator('#brief-input').inputValue(), '尚未保存的约束');
+    await page.locator('#tray-settings').click();
+    assert.ok(await page.locator('#settings-dialog [data-context-policy]:focus').isVisible());
     await page.keyboard.press('Escape');
     console.log('PASS 方向键可见性、中文能力检索、地图入口和视野草稿');
 
@@ -272,6 +277,16 @@ await withFixture('room', async ({ dir, shotsDir, gates, release, waitForSignal 
       ['alpha', 'beta'],
     );
     assert.ok(await page.locator('#context-ribbon').isHidden(), '普通接力不应自动推荐投票或导出');
+    const [archive] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#btn-export').click(),
+    ]);
+    assert.equal(archive.suggestedFilename(), 'stormic-session-' + initial.sessionId + '.zip');
+    const zip = await readFile(await archive.path());
+    for (const entry of ['manifest.json', 'session.jsonl', 'snapshot.json', 'blobs/images/']) {
+      assert.ok(zip.includes(entry), 'Missing ZIP entry: ' + entry);
+    }
+    assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
     const firstCard = page.locator('.msg-card.role-agent').first();
     const shortCard = page.locator('.msg-card.role-agent').last();
     const shortHeight = await shortCard.evaluate(node => node.offsetHeight);

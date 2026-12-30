@@ -1,5 +1,5 @@
 import { displayUsage, type LegacyReadings } from './display-usage.js';
-import { PRODUCT_NAME, dataDirName } from './brand.js';
+import { dataDirName } from './brand.js';
 import { open, lstat, realpath, readdir } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { memoryLog, readMemories } from './memory-store.js';
@@ -11,6 +11,8 @@ import {
   appendFileSync,
   closeSync,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -20,7 +22,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type {
   AgentRuntimeState,
   DecisionLedger,
@@ -121,7 +123,7 @@ type JournalEntry =
  * Session ids double as file names, so only plain identifiers are accepted: anything
  * with path separators or `..` could reach (or delete) journals outside `sessions/`.
  */
-function isSafeSessionId(sessionId: string): boolean {
+export function isSafeSessionId(sessionId: string): boolean {
   return /^(?!\.\.?$)[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(sessionId) && !sessionId.includes('..');
 }
 
@@ -505,7 +507,37 @@ export class SessionStore {
     const filePath = this.getSessionPath(sessionId);
     if (!existsSync(filePath)) return null;
 
-    const lines = readFileSync(filePath, 'utf-8').split(/\r?\n/);
+    return this.parseJournal(sessionId, readFileSync(filePath, 'utf-8'), 'reload');
+  }
+
+  /** Capture once so later appends cannot change the snapshot or its blob set. */
+  readForExport(sessionId: string): { journal: Buffer; record: SessionRecord } {
+    if (!isSafeSessionId(sessionId)) throw new Error('无效的会话编号');
+    const path = this.getSessionPath(sessionId);
+    let journal: Buffer;
+    try {
+      // Raw journal bytes leave the workspace. Reject links, including linked storage directories.
+      if (!lstatSync(dirname(this.dir)).isDirectory() || !lstatSync(this.dir).isDirectory()) throw new Error();
+      const st = lstatSync(path);
+      if (!st.isFile() || st.nlink !== 1) throw new Error();
+      const fd = openSync(path, 'r');
+      try {
+        const actual = fstatSync(fd);
+        if (actual.ino !== st.ino || actual.dev !== st.dev || actual.nlink !== 1 || !actual.isFile()) throw new Error();
+        journal = readFileSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      throw new Error('会话不存在或无法安全读取会话日志。');
+    }
+    const record = this.parseJournal(sessionId, journal.toString('utf8'), 'export');
+    if (!record) throw new Error('会话日志缺少匹配的元信息。');
+    return { journal, record };
+  }
+
+  private parseJournal(sessionId: string, text: string, mode: 'reload' | 'export'): SessionRecord | null {
+    const lines = text.split(/\r?\n/);
     let meta: SessionMeta | null = null;
     const messages: Message[] = [];
     const agentStates: Record<string, AgentRuntimeState> = {};
@@ -578,7 +610,7 @@ export class SessionStore {
     const compactionHistory = verifiedHistory(messages, entries);
     const compaction = compactionHistory.at(-1);
     const updatedAt = Math.max(messages.at(-1)?.timestamp ?? 0, meta.updatedAt);
-    const normalizedGoal = goalSnapshot ? normalizeLoadedGoalSnapshot(goalSnapshot) : undefined;
+    const normalizedGoal = goalSnapshot && mode === 'reload' ? normalizeLoadedGoalSnapshot(goalSnapshot) : goalSnapshot;
     return {
       meta: { ...meta, updatedAt },
       messages,
@@ -932,32 +964,6 @@ export function rebuildTurns(messages: readonly Message[], recorded: readonly Tu
     }
   }
   return turns;
-}
-
-export function exportSessionMarkdown(record: SessionRecord): string {
-  const created = new Date(record.meta.createdAt).toISOString();
-  const lines: string[] = [
-    `# ${PRODUCT_NAME} 讨论纪要${record.meta.title ? `：${record.meta.title}` : ''}`,
-    '',
-    `- **Session ID**: \`${record.meta.id}\``,
-    `- **时间**: ${created}`,
-    `- **工作目录**: \`${record.meta.cwd}\``,
-    `- **消息总数**: ${record.messages.length}`,
-    '',
-    '---',
-    '',
-  ];
-
-  for (const msg of record.messages) {
-    const time = new Date(msg.timestamp).toLocaleTimeString('zh-CN', { hour12: false });
-    const phase = msg.phase ? ` · ${msg.phase}` : '';
-    lines.push(`## ${msg.senderName}${phase} (${time})`);
-    lines.push('');
-    lines.push(msg.content.trim());
-    lines.push('');
-  }
-
-  return lines.join('\n');
 }
 
 export function summarizeTokenBreakdown(messages: readonly Message[]) {

@@ -786,6 +786,8 @@ export interface ContextCoverage {
 
 export interface AgentSessionSlot {
   windowSample?: WindowSample;
+  /** Display only, scoped to the same native thread while a measurement is unavailable. */
+  lastWindowSample?: WindowSample;
   /** Last successful response in this binding, for lazy extractive handoff. */
   lastReplySeq?: number;
   coverage?: ContextCoverage;
@@ -917,6 +919,9 @@ export interface AgentContextHealth {
   readonly usageRatio?: number;
   readonly confidence: ContextTelemetryConfidence;
   readonly sampledAt?: number;
+  readonly sampleExpiresAt?: number;
+  readonly lastWindowSample?: WindowSample;
+  readonly autoHandoffThreshold?: number;
   readonly cumulativeTokens: number;
   readonly lastSeenSeq: number;
   readonly gapCount: number;

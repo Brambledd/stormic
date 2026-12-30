@@ -94,6 +94,7 @@ export interface WorkspaceHubOptions {
   readonly cliOverrides?: readonly (keyof BrainstormConfig)[];
   readonly roomCloseTimeoutMs?: number;
   readonly isRemote: boolean;
+  readonly comparisonPlugins?: boolean;
   readonly workspaceRegistryDir?: string;
 }
 
@@ -116,6 +117,7 @@ export interface WorkspaceSummaryItem {
 export class WorkspaceHub {
   readonly registry: WorkspaceRegistry;
   readonly isRemote: boolean;
+  private readonly comparisonPlugins: boolean;
   private readonly adapters: ReadonlyMap<AdapterKind, AgentAdapter>;
   private readonly sharedAgents: AgentConfig[];
   private readonly commitReviews = new Set<{ agentId: string }>();
@@ -151,6 +153,7 @@ export class WorkspaceHub {
 
   constructor(options: WorkspaceHubOptions) {
     this.isRemote = options.isRemote;
+    this.comparisonPlugins = options.comparisonPlugins === true;
     this.adapters = options.adapters ?? createDefaultAdapters();
     this.sharedAgents = options.config.agents;
     this.startupConfigPath = options.configPath;
@@ -516,6 +519,7 @@ export class WorkspaceHub {
       workspaceAvailability: idCheck.availability,
       ...(idCheck.reason ? { workspaceAvailabilityReason: idCheck.reason } : {}),
       workspacesEnabled: !this.isRemote,
+      comparisonPlugins: this.comparisonPlugins,
       registryRevision: listPayload.registryRevision,
       workspaces: listPayload.workspaces,
       phoneLink: !this.isRemote ? (this.phoneLinkProvider?.(runtime.id, room.sessionId) ?? null) : null,

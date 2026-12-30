@@ -121,20 +121,42 @@ await withFixture('discussion', async ({ dir, shotsDir }) => {
         // Context pressure comes from the health snapshot, independently of billed usage.
         state.contextHealth = {
           history: { ...state.contextHealth?.history, projectedDropped: droppedMessages },
-          agents: [{ agentId: 'alpha', bound: true, confidence: 'measured', cumulativeTokens: 23858941,
-            usedTokens, windowTokens: 100, usageRatio: usedTokens / 100 }],
+          agents: [{ agentId: 'alpha', slot: 'primary', bound: true, confidence: 'measured', cumulativeTokens: 23858941,
+            usedTokens: usedTokens * 1000, windowTokens: 100000, usageRatio: usedTokens / 100, sampledAt: Date.now() },
+            { agentId: 'beta', slot: 'primary', bound: true, confidence: 'unknown',
+              lastWindowSample: { usedTokens: 95000, windowTokens: 100000, sampledAt: Date.now() - 3600000 } }],
           needsAttention: usedTokens >= 78 || droppedMessages >= 8,
           attentionReason: usedTokens >= 78 ? 'window' : droppedMessages >= 8 ? 'history' : null,
         };
         renderContextTray();
       }, { usedTokens, droppedMessages });
       await measure(33, 0);
-      assert.equal(await contextLabel.textContent(), '视野');
+      assert.equal(await contextLabel.textContent(), '视野 · 33%');
+      assert.ok(await loc('#brief-trigger-dot').isHidden());
       await measure(78, 0);
       assert.equal(await contextLabel.textContent(), '视野 · 78%');
-      await measure(33, 8);
-      assert.match(await contextLabel.textContent(), /省略 8 条/);
       await loc('#btn-brief-trigger').click();
+      assert.match(await loc('.tray-thread-usage').first().innerText(), /78,000 \/ 100,000 tokens/);
+      assert.match(await loc('.tray-thread-usage').first().innerText(), /剩余 22,000/);
+      assert.match(await loc('#tray-history-budget').innerText(), /字符/);
+      assert.equal(await loc('.tray-thread-status').last().textContent(), '上次 95%');
+      const originalSize = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 720 });
+      assert.ok(await loc('#brief-trigger-label span').isVisible());
+      assert.ok(await loc('#tray-context').evaluate(node => node.scrollWidth === node.clientWidth));
+      await page.setViewportSize(originalSize);
+      await page.evaluate(async () => {
+        const { state } = await import('/modules/state.js');
+        const { renderContextTray } = await import('/modules/composer.js');
+        state.contextHealth.agents[0].sampleExpiresAt = Date.now() + 100;
+        renderContextTray();
+      });
+      await loc('#brief-trigger-dot').waitFor({ state: 'hidden' });
+      assert.equal(await contextLabel.textContent(), '视野 · 上次 95%');
+      assert.equal(await loc('.tray-thread-status').first().textContent(), '上次 78%');
+      await measure(33, 8);
+      assert.match(await loc('#tray-window-meta').textContent(), /省略 8 条/);
+      assert.ok(await loc('#brief-trigger-dot').isVisible());
       await loc('#tray-compact').click();
       await loc('.msg-card-compaction').waitFor();
       await loc('#brief-trigger-dot').waitFor({ state: 'hidden' });

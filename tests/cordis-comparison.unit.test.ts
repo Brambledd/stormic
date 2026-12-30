@@ -65,6 +65,21 @@ it('keeps empty differences and unstructured fallback intact', async () => {
   expect(app.calls).toHaveLength(2);
 });
 
+it('reports interruption before a nonzero CLI exit and never caches a partial comparison', async () => {
+  const invoke = vi.spyOn(app.adapter, 'invoke').mockImplementationOnce(async function* (req) {
+    yield { type: 'text_delta', text: 'unfinished' };
+    await app.post('stop', {});
+    expect(req.signal.aborted).toBe(true);
+    yield { type: 'done', exitCode: 1 };
+  });
+  const failed = await app.post('compare-replies', { ...request, comparisonMode: 'ab' });
+  expect(failed.status).toBe(409);
+  expect(await failed.json()).toMatchObject({ error: '对比已停止或超时。' });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect((await compare({ comparisonMode: 'ab' })).presentation?.badge).toBe(2);
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
 it('scopes changes to a room, rejects stale requests and drops choices on restart', async () => {
   expect((await compare({ comparisonMode: 'ab' })).presentation?.badge).toBe(2);
   expect((await app.post('sessions/b/load', {})).ok).toBe(true);
@@ -123,6 +138,23 @@ it('keeps the unmodified API when the experiment is not enabled', async () => {
   await app.restart();
   expect(await compare({ comparisonMode: 'ab' })).toEqual(await compare());
   expect((await app.post('compare-replies/view', { ...counts, comparisonMode:'b' })).status).toBe(404);
+  expect(app.calls).toHaveLength(1);
+});
+
+it('keeps the desktop backend on the original view even if it inherits the Web experiment flag', async () => {
+  const token = 'cordis-desktop-test';
+  await app.restart(token);
+  const headers = { 'X-Brainstormic-Desktop': token, 'Content-Type': 'application/json' };
+  const state = await fetch(app.url + '/api/state', { headers });
+  expect(state.status).toBe(200);
+  expect(await state.json()).not.toHaveProperty('capabilities.comparisonPlugins');
+  const post = (path: string, body: object) => fetch(app.url + '/api/compare-replies' + path, {
+    method: 'POST', headers, body: JSON.stringify({ ...body, comparisonMode: 'ab' }),
+  });
+  expect((await post('/view', counts)).status).toBe(404);
+  const original = await post('', request);
+  expect(original.status).toBe(200);
+  expect(Object.keys(await original.json() as object).sort()).toEqual(['comparison', 'ok']);
   expect(app.calls).toHaveLength(1);
 });
 

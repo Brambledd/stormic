@@ -259,7 +259,7 @@ export function closeAllPopovers(restoreFocus = false) {
   el.verifyPopover?.classList.add('hidden');
   el.effortPopover?.classList.add('hidden');
   el.healthPopover?.classList.add('hidden');
-  el.briefPopover.classList.add('hidden');
+  closeContextDialog();
   if (restoreFocus && prev === 'catalog') el.btnCmdTrigger.focus({ preventScroll: true });
   if (restoreFocus && prev === 'brief') el.btnBriefTrigger.focus({ preventScroll: true });
   if (restoreFocus && prev === 'members') {
@@ -490,7 +490,7 @@ function renderMentionPopover(query) {
   el.permPopover.classList.add('hidden');
   el.verifyPopover?.classList.add('hidden');
   el.effortPopover?.classList.add('hidden');
-  el.briefPopover.classList.add('hidden');
+  closeContextDialog();
 }
 
 export function openEffortPopover(agent) {
@@ -817,7 +817,7 @@ async function applyCommandChoice(item, searching) {
       void hooks.openNodeStudio(null);
       break;
     case 'brief':
-      openBriefPopover();
+      openBriefPopover(true);
       break;
     case 'preset':
       hooks.openRolePresets();
@@ -903,89 +903,101 @@ function openVerifyPopover() {
 
 const briefDrafts = new Map();
 
+const contextTabs = [...el.briefPopover.querySelectorAll('[role="tab"]')];
+const trayContext = document.getElementById('tray-context');
+const trayThreads = document.getElementById('tray-threads-sec');
+const contextActionError = document.getElementById('context-action-error');
+const count = value => value.toLocaleString('en-US');
+const percent = ratio => Math.round(ratio * 100) + '%';
+let expiryTimer;
+
+function sampleTime(reading) {
+  if (!reading?.sampledAt) return '';
+  return new Date(reading.sampledAt).toLocaleString(isEnglish() ? 'en-GB' : 'zh-CN', {
+    dateStyle: 'short', timeStyle: 'short',
+  });
+}
+
+function windowTone(reading) {
+  if (!reading || reading.last) return 'muted';
+  return reading.ratio >= 0.85 ? 'high' : reading.ratio >= 0.78 ? 'warn' : 'normal';
+}
+
 function computeContextTrayMetrics() {
-  const pressure = roomContextPressure();
+  const now = Date.now();
+  const pressure = roomContextPressure(now);
   const lastOutput = state.messages.findLast(m => m.meta?.compactionOutput || m.phase === 'session:compaction');
-  const fallbackUnfinished = !state.isBusy && !pressure.maintenanceRunning
-    ? lastOutput?.phase?.match(/^里程碑压缩草稿 (\d+\/\d+)$/)?.[1]
-    : null;
-  const unfinished = pressure.unfinished || fallbackUnfinished || null;
-  const roomAgents = getRoomAgents();
-  const healthAgents = Array.isArray(pressure.health?.agents) ? pressure.health.agents : null;
-  const agentCards = healthAgents
-    ? healthAgents.map(a => ({
-        ...a,
-        agent: roomAgents.find(r => r.id === a.agentId) || { id: a.agentId, name: a.agentName },
-      }))
-    : roomAgents
-        .map(agent => {
-          const info = state.nativeSessions?.[agent.id];
-          if (!info?.bound) return null;
-          return {
-            agent,
-            agentId: agent.id,
-            agentName: agent.name,
-            slot: 'primary',
-            bound: true,
-            confidence: 'unknown',
-            cumulativeTokens: info.cumulativeTokens || 0,
-            gapCount: 0,
-            recallableGapCount: 0,
-            summarizedGapCount: 0,
-            pendingHandoff: false,
-            autoHandoffImminent: false,
-            canHandoff: false,
-            needsAttention: false,
-          };
-        })
-        .filter(Boolean);
-  return { ...pressure, agentCards, unfinished };
+  const unfinished = pressure.unfinished || (!state.isBusy && !pressure.maintenanceRunning
+    ? lastOutput?.phase?.match(/^里程碑压缩草稿 (\d+\/\d+)$/)?.[1] : null);
+  const agents = getRoomAgents();
+  const slots = pressure.health?.agents ?? agents.map(agent => ({
+    ...state.nativeSessions?.[agent.id], agentId: agent.id, slot: 'primary',
+  }));
+  let peak, nextExpiry = Infinity;
+  const agentCards = slots.map(item => {
+    const agent = agents.find(a => a.id === item.agentId);
+    const active = state.activeTurns.has(item.agentId);
+    const expired = item.sampleExpiresAt <= now;
+    const measured = item.confidence === 'measured' && item.windowTokens > 0;
+    const source = measured ? item : item.lastWindowSample;
+    const reading = item.bound && source?.windowTokens > 0 ? {
+      usedTokens: source.usedTokens, windowTokens: source.windowTokens, sampledAt: source.sampledAt,
+      ratio: source.usedTokens / source.windowTokens, last: !measured || expired,
+    } : null;
+    if (measured && item.sampleExpiresAt > now) nextExpiry = Math.min(nextExpiry, item.sampleExpiresAt);
+    const card = { ...item, agent, reading, active, name: agent?.name || item.agentName || item.agentId };
+    // Rank fresh readings first. A previous measurement is never a pressure signal.
+    if (reading && (!peak || (peak.reading.last && !reading.last) ||
+        (peak.reading.last === reading.last && reading.ratio > peak.reading.ratio))) peak = card;
+    return card;
+  });
+  clearTimeout(expiryTimer);
+  if (Number.isFinite(nextExpiry)) expiryTimer = setTimeout(() => {
+    renderContextTray();
+    hooks.renderContextRibbon();
+  }, nextExpiry - now);
+  return { ...pressure, agentCards, peak, unfinished };
 }
 
 export function renderContextTray() {
   const metrics = computeContextTrayMetrics();
-  const labelEl = document.getElementById('brief-trigger-label');
-  const dotEl = document.getElementById('brief-trigger-dot');
-  if (labelEl) {
-    if (metrics.maintenanceRunning) {
-      labelEl.textContent = isEnglish() ? 'Context · Compacting' : '视野 · 整理中';
-    } else if (metrics.ratio >= 0.78) {
-      labelEl.textContent = `${t('视野')} · ${Math.round(metrics.ratio * 100)}%`;
-    } else if (metrics.attentionReason === 'history' && metrics.dropped > 0) {
-      labelEl.textContent = isEnglish() ? `Context · ${metrics.dropped} omitted` : `视野 · 省略 ${metrics.dropped} 条`;
-    } else if (metrics.attentionReason === 'gaps' && metrics.maxGapCount > 0) {
-      labelEl.textContent = isEnglish() ? `Context · ${metrics.maxGapCount} gaps` : `视野 · 缺口 ${metrics.maxGapCount} 条`;
-    } else if (metrics.needsAttention && metrics.dropped > 0) {
-      labelEl.textContent = isEnglish() ? `Context · ${metrics.dropped} omitted` : `视野 · 省略 ${metrics.dropped} 条`;
-    } else if (state.pinnedBrief) {
-      labelEl.textContent = t('视野 · 背景');
-    } else {
-      labelEl.textContent = t('视野');
-    }
+  const { peak } = metrics;
+  const reading = peak?.reading;
+  const label = document.getElementById('brief-trigger-label');
+  const ring = el.btnBriefTrigger.querySelector('.context-ring');
+  ring.dataset.tone = windowTone(reading);
+  ring.style.setProperty('--usage', reading ? percent(reading.ratio) : '0%');
+  const details = [t('房间上下文')];
+  if (reading) {
+    const value = (reading.last ? t('上次') + ' ' : '') + percent(reading.ratio);
+    const number = document.createElement('span');
+    number.textContent = value;
+    label.replaceChildren(t('视野') + ' · ', number);
+    details.push(peak.name + ' ' + value, sampleTime(reading));
+  } else {
+    label.textContent = state.pinnedBrief ? t('视野 · 背景') : t('视野');
   }
-  if (dotEl) {
-    dotEl.classList.toggle('hidden', !metrics.needsAttention && !metrics.maintenanceRunning);
-  }
-  if (state.activePopover === 'brief') {
-    renderContextTraySections(metrics);
-  }
+  if (metrics.maintenanceRunning) details.push(t('后台整理历史中…'));
+  else if (metrics.unfinished) details.push(isEnglish() ? 'Compaction incomplete' : '上次压缩未完成');
+  else if (metrics.health?.history?.needsCompaction) details.push(t('讨论室历史') + ' ' + percent(metrics.health.history.budgetUsageRatio));
+  if (metrics.dropped > 0) details.push(isEnglish() ? `${metrics.dropped} omitted` : `新线程预计省略 ${metrics.dropped} 条`);
+  if (metrics.maxGapCount > 0) details.push(isEnglish() ? `${metrics.maxGapCount} gaps` : `历史缺口 ${metrics.maxGapCount} 条`);
+  el.btnBriefTrigger.title = details.filter(Boolean).join(' · ');
+  el.btnBriefTrigger.setAttribute('aria-label', el.btnBriefTrigger.title);
+  document.getElementById('brief-trigger-dot').classList.toggle('hidden', !metrics.needsAttention && !metrics.maintenanceRunning);
+  if (state.activePopover === 'brief') renderContextTraySections(metrics);
 }
 
-const trayBrief = document.getElementById('tray-brief');
-const trayContext = document.getElementById('tray-context');
 const memoryToggle = document.getElementById('tray-memory-toggle');
 const compactButton = document.getElementById('tray-compact');
 const cancelMaintenanceButton = document.getElementById('tray-cancel-maintenance');
 
 function renderBriefPreview() {
-  const draft = briefDrafts.get(scopeKey());
-  const text = (draft ?? state.pinnedBrief ?? '').trim().replace(/\s+/g, ' ');
-  const preview = text.length > 46 ? text.slice(0, 46) + '…' : text;
   document.getElementById('tray-brief-preview').textContent =
-    draft !== undefined ? t('未保存 · ') + (preview || t('空白')) : preview || t('未设置');
+    briefDrafts.has(scopeKey()) ? t('未保存') : state.pinnedBrief ? t('已设置') : '';
 }
 
-function renderContextTraySections(metrics = computeContextTrayMetrics()) {
+function renderContextTraySections(metrics) {
   renderBriefPreview();
   const pm = state.projectMemory;
   const enabled = pm?.enabled !== false;
@@ -997,199 +1009,187 @@ function renderContextTraySections(metrics = computeContextTrayMetrics()) {
   memoryToggle.setAttribute('aria-pressed', String(enabled && !state.strictBlind));
   memoryToggle.textContent = state.strictBlind ? t('盲发期暂停') : enabled ? t('已开启') : t('已关闭');
 
-  const history = metrics.health?.history || null;
-  const label = document.getElementById('tray-context-label');
-  const percent = Math.round(metrics.ratio * 100) + '%';
-  const notices = [];
-  if (metrics.maintenanceRunning) {
-    notices.push(t('后台整理历史中…'));
+  const history = metrics.health?.history;
+  cancelMaintenanceButton.classList.toggle('hidden', !metrics.maintenanceRunning);
+  compactButton.disabled = state.isBusy || !state.messages.length || state.strictBlind || metrics.maintenanceRunning;
+  const budget = document.getElementById('tray-history-budget');
+  budget.replaceChildren();
+  if (history?.historyBudgetChars > 0) {
+    const ratio = history.budgetUsageRatio;
+    const amount = count(history.uncompactedChars) + ' / ' + count(history.historyBudgetChars);
+    const caption = document.createElement('div');
+    caption.className = 'tray-thread-row';
+    caption.textContent = isEnglish() ? `Uncompacted · ${amount} characters` : `未压缩 · ${amount} 字符`;
+    const value = document.createElement('strong');
+    value.textContent = percent(ratio);
+    caption.append(value);
+    budget.append(caption, usageBar(ratio, history.needsCompaction ? 'warn' : 'normal'));
   }
-  if (metrics.ratio >= 0.78) notices.push(`${t('窗口占用')} ${percent}`);
-  if (metrics.dropped > 0) {
-    notices.push(isEnglish() ? `New thread omits ${metrics.dropped}` : `新线程预计省略 ${metrics.dropped} 条`);
-  }
-  if (metrics.maxGapCount >= 8) {
-    notices.push(isEnglish() ? `${metrics.maxGapCount} history gaps` : `成员历史缺口 ${metrics.maxGapCount} 条`);
-  }
-  if (metrics.unfinished) notices.push(isEnglish()
-    ? `Last compaction incomplete (draft ${metrics.unfinished})`
-    : `上次压缩未完成（草稿 ${metrics.unfinished}）`);
-  label.textContent = notices.length ? notices.join(' · ') : t('上下文健康');
-  label.classList.toggle('is-warn', metrics.needsAttention);
+  const total = history?.totalMessages ?? state.messages.length;
+  const milestone = history?.lastCompactedSeq || state.compaction?.upToSeq;
+  const parts = [
+    isEnglish() ? `${total} messages` : `共 ${total} 条消息`,
+    milestone ? `${t('里程碑截至')} #${milestone}` : t('尚未生成里程碑'),
+  ];
+  if (metrics.maintenanceRunning) parts.push(t('后台整理历史中…'));
+  else if (history?.autoCompactPausedReason) parts.push(history.autoCompactPausedReason);
+  else if (history?.autoCompactEnabled) parts.push(t('自动后台整理已开启'));
+  if (metrics.dropped > 0) parts.push(isEnglish() ? `New thread omits ${metrics.dropped}` : `新线程预计省略 ${metrics.dropped} 条`);
+  if (metrics.unfinished) parts.push(isEnglish()
+    ? `Last compaction incomplete (draft ${metrics.unfinished})` : `上次压缩未完成（草稿 ${metrics.unfinished}）`);
+  const meta = document.getElementById('tray-window-meta');
+  meta.textContent = parts.join(' · ');
+  meta.classList.toggle('is-warn', Boolean(history?.needsCompaction || metrics.unfinished));
 
-  if (cancelMaintenanceButton) {
-    cancelMaintenanceButton.classList.toggle('hidden', !metrics.maintenanceRunning);
-  }
-  compactButton.disabled = state.isBusy || !state.messages.length || state.strictBlind;
-
-  const parts = [];
-  const totalCount = history ? history.totalMessages : state.messages.length;
-  parts.push(isEnglish() ? `${totalCount} messages` : `共 ${totalCount} 条消息`);
-  if (history && history.lastCompactedSeq > 0) {
-    parts.push(`${t('里程碑截至')} #${history.lastCompactedSeq}`);
-  } else if (state.compaction?.upToSeq) {
-    parts.push(`${t('里程碑截至')} #${state.compaction.upToSeq}`);
-  } else {
-    parts.push(t('尚未生成里程碑'));
-  }
-  if (history) {
-    const histPct = Math.round(history.budgetUsageRatio * 100);
-    parts.push(isEnglish() ? `Uncompacted ${histPct}% of budget` : `未压缩占预算 ${histPct}%`);
-    if (history.projectedDropped > 0) {
-      parts.push(isEnglish() ? `Cold start omits ${history.projectedDropped}` : `新线程预计省略 ${history.projectedDropped} 条`);
+  // Keep controls in place while a turn or background operation updates the snapshot.
+  metrics.agentCards.forEach((item, i) => {
+    let card = trayThreads.children[i];
+    const key = JSON.stringify([item.agentId, item.slot]);
+    if (card?.dataset.key !== key) {
+      const next = createThreadCard(key);
+      if (card) card.replaceWith(next);
+      else trayThreads.append(next);
+      card = next;
     }
-    if (history.autoCompactPausedReason) {
-      parts.push(history.autoCompactPausedReason);
-    } else if (history.autoCompactEnabled) {
-      parts.push(t('自动后台整理已开启'));
-    }
-  } else if (metrics.sample?.windowTokens > 0) {
-    parts.push(`${t('占用')} ${percent}（${formatTokenCount(metrics.sample.usedTokens)} / ${formatTokenCount(metrics.sample.windowTokens)}）`);
-  }
-  document.getElementById('tray-window-meta').textContent = parts.join(' · ');
+    updateThreadCard(card, item);
+  });
+  while (trayThreads.children.length > metrics.agentCards.length) trayThreads.lastChild.remove();
+}
 
-  const thrSec = document.getElementById('tray-threads-sec');
-  thrSec.replaceChildren();
-  if (!metrics.agentCards.length) return;
-  const thrHead = document.createElement('div');
-  thrHead.className = 'tray-sec-head';
-  const thrTitle = document.createElement('span');
-  thrTitle.className = 'tray-sec-title';
-  thrTitle.textContent = t('成员原生线程');
-  thrHead.append(thrTitle);
-  thrSec.append(thrHead);
+function usageBar(ratio, tone, threshold) {
+  const bar = document.createElement('div');
+  bar.className = 'tray-thread-bar';
+  bar.setAttribute('aria-hidden', 'true');
+  bar.dataset.tone = tone;
+  bar.style.setProperty('--usage', Math.min(100, ratio * 100) + '%');
+  if (threshold) bar.style.setProperty('--threshold', percent(threshold));
+  return bar;
+}
 
-  const list = document.createElement('div');
-  list.className = 'tray-thread-list';
-  for (const item of metrics.agentCards) {
-    const visual = resolveAgentVisual(item.agentId);
-    const card = document.createElement('div');
-    card.className = 'tray-thread-card' + (item.needsAttention ? ' is-warn' : '');
+function createThreadCard(key) {
+  const card = document.createElement('article');
+  card.className = 'tray-thread-card';
+  card.dataset.key = key;
+  card.innerHTML = `
+    <div class="tray-thread-row">
+      <h3 class="tray-thread-name"><span class="led"></span><span></span><small></small></h3>
+      <strong class="tray-thread-status"></strong>
+    </div>
+    <div class="tray-thread-usage"></div>
+    <div class="tray-thread-row">
+      <span class="tray-meta"></span>
+      <div class="tray-sec-actions">
+        <button type="button" class="mini-link" data-handoff></button>
+        <button type="button" class="mini-link" data-reset></button>
+      </div>
+    </div>`;
+  return card;
+}
 
-    const topRow = document.createElement('div');
-    topRow.className = 'tray-thread-row';
+function showContextError(err) {
+  if (el.briefPopover.open) contextActionError.textContent = err.message;
+  else toast(err.message, 'error');
+}
+
+function updateThreadCard(card, item) {
+  const { name, reading, active, agentId } = item;
+  const tone = windowTone(reading);
+  card.querySelector('.led').style.background = resolveAgentVisual(agentId).color;
+  card.querySelector('.tray-thread-name span:last-of-type').textContent =
+    name + (item.slot === 'observer' ? ` (${t('旁观')})` : '');
+  card.querySelector('small').textContent = item.agent?.model || item.agent?.adapter || '';
+  const status = card.querySelector('.tray-thread-status');
+  const usage = card.querySelector('.tray-thread-usage');
+  const notes = [];
+  usage.replaceChildren();
+  status.dataset.tone = tone;
+  status.classList.toggle('is-unknown', !reading);
+  if (reading) {
+    const { usedTokens, windowTokens, ratio, last } = reading;
+    status.textContent = (last ? t('上次') + ' ' : '') + percent(ratio);
+    const row = document.createElement('div');
+    row.className = 'tray-thread-row';
     const left = document.createElement('span');
-    left.className = 'tray-thread-name';
-    const dot = document.createElement('span');
-    dot.className = 'led';
-    dot.style.background = visual.color;
-    const nameSpan = document.createElement('span');
-    nameSpan.textContent = visual.name + (item.slot === 'observer' ? ` (${t('旁观')})` : '');
-    left.append(dot, nameSpan);
-
-    const statusBadge = document.createElement('span');
-    statusBadge.className = 'tray-thread-status';
-    if (item.confidence === 'measured' && typeof item.usageRatio === 'number') {
-      const pct = Math.round(item.usageRatio * 100);
-      statusBadge.textContent = `${pct}%`;
-      if (item.usageRatio >= 0.78) statusBadge.classList.add('is-warn');
-    } else if (item.bound) {
-      statusBadge.textContent = t('未知');
-      statusBadge.classList.add('is-unknown');
-      statusBadge.title = t('该成员暂无可靠窗口采样');
-    } else {
-      statusBadge.textContent = t('未建线程');
-      statusBadge.classList.add('is-unknown');
+    left.textContent = count(usedTokens) + ' / ' + count(windowTokens) + ' tokens';
+    const right = document.createElement('span');
+    const remaining = count(windowTokens - usedTokens);
+    right.textContent = isEnglish() ? `${remaining} left` : `剩余 ${remaining}`;
+    row.append(left, right);
+    usage.append(usageBar(ratio, tone, item.autoHandoffThreshold), row);
+    const time = sampleTime(reading);
+    if (time) notes.push(time);
+    if (active) notes.push(t('更新中'));
+    else if (last) notes.push(t('仅供参考'));
+    else if (item.autoHandoffImminent && item.canHandoff) notes.push(t('下轮自动交接'));
+    else if (item.autoHandoffThreshold && !item.pendingHandoff) {
+      const limit = percent(item.autoHandoffThreshold);
+      notes.push(isEnglish() ? `Auto handoff at ${limit}` : `达到 ${limit} 自动交接`);
     }
-    topRow.append(left, statusBadge);
-    card.append(topRow);
-
-    if (item.confidence === 'measured' && typeof item.usageRatio === 'number') {
-      const barWrap = document.createElement('div');
-      barWrap.className = 'tray-thread-bar';
-      const fill = document.createElement('div');
-      fill.className = 'tray-thread-bar-fill' + (item.usageRatio >= 0.85 ? ' is-danger' : item.usageRatio >= 0.78 ? ' is-warn' : '');
-      fill.style.width = `${Math.min(100, Math.max(2, Math.round(item.usageRatio * 100)))}%`;
-      barWrap.append(fill);
-      card.append(barWrap);
-    }
-
-    const metaRow = document.createElement('div');
-    metaRow.className = 'tray-thread-meta-row';
-    const detailBits = [];
-    if (item.confidence === 'measured' && item.windowTokens > 0) {
-      detailBits.push(`${formatTokenCount(item.usedTokens)} / ${formatTokenCount(item.windowTokens)}`);
-    } else if (item.bound) {
-      detailBits.push(t('暂无窗口采样'));
-    }
-    if (item.cumulativeTokens > 0) {
-      detailBits.push(`${t('累计')} ${formatTokenCount(item.cumulativeTokens)}`);
-    }
-    if (item.gapCount > 0) {
-      detailBits.push(isEnglish() ? `${item.gapCount} history gaps` : `历史缺口 ${item.gapCount} 条`);
-    } else if (item.summarizedGapCount > 0) {
-      detailBits.push(isEnglish() ? `${item.summarizedGapCount} summarized` : `已摘要覆盖 ${item.summarizedGapCount} 条`);
-    }
-    if (item.pendingHandoff) {
-      detailBits.push(item.autoHandoffImminent ? t('下轮自动交接') : t('已预约下轮交接'));
-    }
-    const detailSpan = document.createElement('span');
-    detailSpan.className = 'tray-thread-tok' + (item.gapCount >= 8 ? ' is-warn' : '');
-    detailSpan.textContent = detailBits.join(' · ') || t('就绪');
-    metaRow.append(detailSpan);
-
-    const actions = document.createElement('span');
-    actions.className = 'tray-thread-actions';
-    if (item.slot === 'primary' && item.bound) {
-      if (item.canHandoff) {
-        const handoffBtn = document.createElement('button');
-        handoffBtn.type = 'button';
-        handoffBtn.className = 'mini-link';
-        const queued = Boolean(item.pendingHandoff && !item.autoHandoffImminent);
-        handoffBtn.textContent = queued ? t('取消交接') : t('交接线程');
-        handoffBtn.disabled = state.activeTurns.has(item.agentId);
-        handoffBtn.addEventListener('click', async () => {
-          handoffBtn.disabled = true;
-          try {
-            await queueAgentHandoff(item.agentId, visual.name, !queued);
-            renderContextTray();
-          } catch (err) {
-            handoffBtn.disabled = false;
-            toast(err.message, 'error');
-          }
-        });
-        actions.append(handoffBtn);
-      }
-      const resetBtn = document.createElement('button');
-      resetBtn.type = 'button';
-      resetBtn.className = 'mini-link';
-      resetBtn.textContent = t('重开线程');
-      resetBtn.disabled = state.activeTurns.has(item.agentId);
-      resetBtn.addEventListener('click', async () => {
-        resetBtn.disabled = true;
-        try {
-          await resetAgentNativeContext(item.agentId, visual.name);
-          renderContextTray();
-        } catch (err) {
-          resetBtn.disabled = false;
-          toast(err.message, 'error');
-        }
-      });
-      actions.append(resetBtn);
-    }
-    metaRow.append(actions);
-    card.append(metaRow);
-    list.append(card);
+  } else {
+    status.textContent = active ? t('更新中') : item.bound ? t('暂无窗口采样') : t('未建线程');
   }
-  thrSec.append(list);
+  if (item.cumulativeTokens > 0) notes.push(`${t('累计')} ${formatTokenCount(item.cumulativeTokens)} tokens`);
+  if (item.gapCount > 0) notes.push(isEnglish() ? `${item.gapCount} history gaps` : `历史缺口 ${item.gapCount} 条`);
+  else if (item.summarizedGapCount > 0) notes.push(isEnglish() ? `${item.summarizedGapCount} summarized` : `已摘要覆盖 ${item.summarizedGapCount} 条`);
+  const queued = item.pendingHandoff && !item.autoHandoffImminent;
+  if (queued) notes.push(t('已预约下轮交接'));
+  const meta = card.querySelector('.tray-meta');
+  meta.textContent = notes.join(' · ');
+  meta.classList.toggle('is-warn', item.gapCount >= 8);
+  const actions = item.slot === 'primary' && item.bound;
+  meta.parentElement.classList.toggle('hidden', !notes.length && !actions);
+  const handoff = card.querySelector('[data-handoff]');
+  const reset = card.querySelector('[data-reset]');
+  handoff.parentElement.classList.toggle('hidden', !actions);
+  handoff.classList.toggle('hidden', !item.canHandoff || (item.autoHandoffImminent && !reading?.last));
+  handoff.textContent = queued ? t('取消交接') : t('交接线程');
+  reset.textContent = t('重开线程');
+  for (const button of [handoff, reset]) {
+    button.disabled = active || card.hasAttribute('aria-busy');
+    button.onclick = async () => {
+      if (button === reset && !window.confirm(isEnglish()
+        ? `Restart ${name}'s thread? The room history will be kept.`
+        : `重开「${name}」的线程？讨论室历史会保留。`)) return;
+      card.setAttribute('aria-busy', 'true');
+      contextActionError.textContent = '';
+      handoff.disabled = reset.disabled = true;
+      try {
+        if (button === reset) await resetAgentNativeContext(agentId, name);
+        else await queueAgentHandoff(agentId, name, !queued);
+      } catch (err) {
+        showContextError(err);
+      } finally {
+        card.removeAttribute('aria-busy');
+        renderContextTray();
+      }
+    };
+  }
+}
+
+function selectContextTab(selected) {
+  contextActionError.textContent = '';
+  for (const tab of contextTabs) {
+    tab.setAttribute('aria-selected', String(tab === selected));
+    tab.tabIndex = tab === selected ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).classList.toggle('hidden', tab !== selected);
+  }
+}
+
+function closeContextDialog() {
+  if (el.briefPopover.open) el.briefPopover.close();
+  el.btnBriefTrigger.setAttribute('aria-expanded', 'false');
 }
 
 export function openBriefPopover(edit = false) {
   closeAllPopovers();
   state.activePopover = 'brief';
   el.briefInput.value = briefDrafts.get(scopeKey()) ?? state.pinnedBrief ?? '';
-  const metrics = computeContextTrayMetrics();
-  // Reorder only on open. Live updates must not move controls or collapse an editor.
-  const prioritize = metrics.needsAttention && !edit;
-  trayBrief.open = edit;
-  trayContext.open = prioritize;
-  if (prioritize) trayBrief.before(trayContext);
-  else el.briefPopover.append(trayContext);
-  renderContextTraySections(metrics);
-  el.briefPopover.classList.remove('hidden');
-  el.briefPopover.scrollTop = 0;
-  const first = prioritize ? trayContext : trayBrief;
-  (edit ? el.briefInput : first.querySelector('summary')).focus({ preventScroll: true });
+  selectContextTab(contextTabs[edit ? 1 : 0]);
+  renderContextTray();
+  el.btnBriefTrigger.setAttribute('aria-expanded', 'true');
+  el.briefPopover.showModal();
+  trayContext.scrollTop = 0;
+  (edit ? el.briefInput : contextTabs[0]).focus({ preventScroll: true });
 }
 
 export async function appendPinnedBrief(rawText) {
@@ -1202,7 +1202,7 @@ export async function appendPinnedBrief(rawText) {
   const previous = state.pinnedBrief || '';
   if (previous.includes(snippet)) {
     toast(t('讨论背景中已包含相同内容'), 'info', {
-      actions: [{ label: t('编辑背景'), onClick: () => openBriefPopover() }],
+      actions: [{ label: t('编辑背景'), onClick: () => openBriefPopover(true) }],
     });
     return;
   }
@@ -1219,7 +1219,7 @@ export async function appendPinnedBrief(rawText) {
     el.briefStrip.classList.toggle('hidden', !next || state.composerMode !== 'free');
     toast(t('已钉入本讨论室背景'), 'info', {
       actions: [
-        { label: t('编辑'), onClick: () => { if (scopeKey() === key) openBriefPopover(); } },
+        { label: t('编辑'), onClick: () => { if (scopeKey() === key) openBriefPopover(true); } },
         {
           label: t('撤销'),
           onClick: async () => {
@@ -1881,9 +1881,26 @@ export function bindComposerEvents() {
     openBriefPopover(true);
   });
 
-  trayBrief.addEventListener('toggle', () => {
-    if (trayBrief.open && state.activePopover === 'brief' &&
-        document.activeElement === trayBrief.querySelector('summary')) el.briefInput.focus();
+  for (const tab of contextTabs) {
+    tab.addEventListener('click', () => selectContextTab(tab));
+    tab.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const next = e.key === 'Home' ? contextTabs[0] : e.key === 'End' ? contextTabs[1] : contextTabs.find(t => t !== tab);
+      selectContextTab(next);
+      next.focus();
+    });
+  }
+  el.briefPopover.addEventListener('cancel', e => {
+    e.preventDefault();
+    closeAllPopovers(true);
+  });
+  el.briefPopover.addEventListener('click', e => {
+    if (e.target !== el.briefPopover) return;
+    const box = el.briefPopover.getBoundingClientRect();
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) {
+      closeAllPopovers(true);
+    }
   });
   el.briefInput.addEventListener('input', () => {
     briefDrafts.set(scopeKey(), el.briefInput.value);
@@ -1891,6 +1908,7 @@ export function bindComposerEvents() {
   });
 
   memoryToggle.addEventListener('click', async () => {
+    contextActionError.textContent = '';
     memoryToggle.setAttribute('aria-busy', 'true');
     memoryToggle.disabled = true;
     try {
@@ -1899,7 +1917,7 @@ export function bindComposerEvents() {
         body: JSON.stringify({ enabled: state.projectMemory?.enabled === false }),
       });
     } catch (err) {
-      toast(err.message, 'error');
+      showContextError(err);
     } finally {
       memoryToggle.removeAttribute('aria-busy');
       memoryToggle.disabled = state.strictBlind;
@@ -1915,12 +1933,13 @@ export function bindComposerEvents() {
   });
   if (cancelMaintenanceButton) {
     cancelMaintenanceButton.addEventListener('click', async () => {
+      contextActionError.textContent = '';
       cancelMaintenanceButton.disabled = true;
       try {
         await cancelContextMaintenance();
         renderContextTray();
       } catch (err) {
-        toast(err.message, 'error');
+        showContextError(err);
       } finally {
         cancelMaintenanceButton.disabled = false;
       }

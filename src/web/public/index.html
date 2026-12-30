@@ -172,7 +172,7 @@
           </div>
           <button id="btn-analytics" class="top-btn" type="button" title="活跃与用量" aria-label="活跃与用量" aria-haspopup="dialog" aria-controls="analytics-dialog"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg></button>
           <button id="btn-timeline-search" class="top-btn" type="button" title="在当前会话内搜索与定位"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
-          <button id="btn-export" class="top-btn" title="导出当前讨论为 Markdown"><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg></button>
+          <button id="btn-export" class="top-btn" type="button" title="导出当前讨论为 ZIP（含原始日志、快照和附件）" aria-label="导出当前讨论为 ZIP（含原始日志、快照和附件）"><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg></button>
           <button id="btn-toggle-git" class="git-branch-btn" type="button" title="Git 审查与本地提交 (/git)" aria-label="Git 审查与本地提交" aria-controls="git-rail" aria-expanded="false">
             <svg class="icon" aria-hidden="true"><use href="#i-git"/></svg>
             <span class="git-branch-name" id="git-branch-name">Git</span>
@@ -309,49 +309,58 @@
               <div class="popover popover-compact hidden" id="verify-popover"></div>
               <div class="popover popover-compact hidden" id="effort-popover"></div>
               <div class="popover popover-compact hidden" id="health-popover"></div>
-              <div class="popover popover-brief popover-tray hidden" id="brief-popover" role="dialog" aria-label="视野">
+              <dialog class="context-dialog" id="brief-popover" aria-labelledby="context-title">
                 <div class="brief-pop-head">
-                  <strong>视野</strong>
-                  <button type="button" class="mini-link" data-close-popovers aria-label="关闭视野">Esc</button>
+                  <h2 id="context-title">房间上下文</h2>
+                  <div class="tray-sec-actions">
+                    <button type="button" class="mini-link" id="tray-settings" aria-haspopup="dialog">自动化设置</button>
+                    <button type="button" class="icon-btn" data-close-popovers aria-label="关闭视野" title="关闭 (Esc)">
+                      <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+                    </button>
+                  </div>
                 </div>
-                <details class="tray-section" id="tray-brief">
-                  <summary>讨论背景 <span id="tray-brief-preview"></span></summary>
-                  <label class="tray-meta" for="brief-input">硬约束会置顶加入每轮上下文</label>
+                <div class="context-tabs" role="tablist" aria-labelledby="context-title">
+                  <button type="button" role="tab" id="usage-tab" aria-controls="tray-context" aria-selected="true">使用量</button>
+                  <button type="button" role="tab" id="brief-tab" aria-controls="tray-brief" aria-selected="false" tabindex="-1">背景与记忆<span id="tray-brief-preview"></span></button>
+                </div>
+                <div id="context-action-error" role="alert"></div>
+                <section id="tray-context" role="tabpanel" aria-labelledby="usage-tab" tabindex="0">
+                  <div id="tray-threads-sec"></div>
+                  <div id="tray-window-sec">
+                    <div class="tray-sec-head">
+                      <h3>讨论室历史</h3>
+                      <div class="tray-sec-actions">
+                        <button type="button" class="mini-link hidden" id="tray-cancel-maintenance">取消整理</button>
+                        <button type="button" class="tray-pill-btn" id="tray-compact">整理历史</button>
+                      </div>
+                    </div>
+                    <div id="tray-history-budget"></div>
+                    <div class="tray-meta" id="tray-window-meta"></div>
+                  </div>
+                </section>
+                <section id="tray-brief" role="tabpanel" aria-labelledby="brief-tab" class="hidden">
+                  <label for="brief-input">讨论背景</label>
+                  <p class="tray-meta" id="brief-info">硬约束会置顶加入每轮上下文</p>
                   <textarea
                     id="brief-input"
+                    aria-describedby="brief-info"
                     class="brief-textarea"
-                    rows="3"
+                    rows="8"
                     placeholder="例：技术栈限定单包 TypeScript；零外部数据库；优先考虑本地 CLI 可靠性..."
                   ></textarea>
                   <div class="brief-pop-foot">
                     <button type="button" id="btn-clear-brief" class="mini-link">清空</button>
                     <button type="button" id="btn-save-brief" class="top-btn top-btn-accent">保存约束</button>
                   </div>
-                </details>
-                <div class="tray-section" id="tray-memory-sec">
-                  <div class="tray-sec-head">
-                    <span class="tray-sec-title" id="tray-memory-label">项目记忆</span>
+                  <div class="tray-sec-head" id="tray-memory-sec">
+                    <span id="tray-memory-label">项目记忆</span>
                     <div class="tray-sec-actions">
                       <button type="button" id="tray-memory-toggle" class="tray-pill-btn" aria-label="项目记忆"></button>
                       <button type="button" id="tray-memory-manage" class="mini-link">管理记忆 →</button>
                     </div>
                   </div>
-                </div>
-                <details class="tray-section" id="tray-context">
-                  <summary><span id="tray-context-label"></span></summary>
-                  <div id="tray-window-sec">
-                    <div class="tray-sec-head">
-                      <span class="tray-sec-title">讨论室历史</span>
-                      <div class="tray-sec-actions">
-                        <button type="button" class="mini-link hidden" id="tray-cancel-maintenance">取消整理</button>
-                        <button type="button" class="tray-pill-btn" id="tray-compact">整理历史</button>
-                      </div>
-                    </div>
-                    <div class="tray-meta" id="tray-window-meta"></div>
-                  </div>
-                  <div id="tray-threads-sec"></div>
-                </details>
-              </div>
+                </section>
+              </dialog>
 
               <!-- Pinned Brief Active Strip (only visible when non-empty in Free mode) -->
               <button type="button" class="brief-strip hidden" id="brief-strip" title="点击编辑钉住的背景约束">
@@ -444,8 +453,8 @@
                   <button type="button" id="btn-perm-trigger" class="foot-btn" title="切换执行权限档位">
                     <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span id="perm-trigger-label"> 只读</span>
                   </button>
-                  <button type="button" id="btn-brief-trigger" class="foot-btn" title="查看与管理 AI 本轮视野（讨论背景、项目记忆、上下文窗口与成员线程）">
-                    <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span id="brief-trigger-label">视野</span><span class="tray-dot hidden" id="brief-trigger-dot"></span>
+                  <button type="button" id="btn-brief-trigger" class="foot-btn" aria-haspopup="dialog" aria-controls="brief-popover" aria-expanded="false" title="查看与管理 AI 本轮视野（讨论背景、项目记忆、上下文窗口与成员线程）">
+                    <span class="context-ring" aria-hidden="true"></span><span id="brief-trigger-label">视野</span><span class="tray-dot hidden" id="brief-trigger-dot"></span>
                   </button>
                 </div>
 

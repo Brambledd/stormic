@@ -1,6 +1,6 @@
 // Optional checkout experiment. The Node-only distribution does not bundle Cordis.
-export function comparisonPluginsEnabled(remote: boolean) {
-  return !remote && process.env.STORMIC_CORDIS_COMPARISON === '1';
+export function comparisonPluginsEnabled(remote: boolean, desktop: boolean) {
+  return !remote && !desktop && process.env.STORMIC_CORDIS_COMPARISON === '1';
 }
 
 export function isComparisonMode(mode: unknown) {

@@ -28,10 +28,15 @@ export function bindSettings(closePopovers, refreshLabels) {
       }
     }
   }
-  trigger.addEventListener('click', () => {
+  function openSettings() {
     closePopovers();
     sync();
     dialog.showModal();
+  }
+  trigger.addEventListener('click', openSettings);
+  document.getElementById('tray-settings').addEventListener('click', () => {
+    openSettings();
+    dialog.querySelector('[data-context-policy]').focus();
   });
   document.getElementById('settings-close').onclick = () => dialog.close();
   document.getElementById('settings-general').onclick = () => dialog.querySelector('input:checked').focus();

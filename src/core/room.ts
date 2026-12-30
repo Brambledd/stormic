@@ -23,7 +23,7 @@ import {
 import { assembleWithinWindow, currentWindow } from './context-capacity.js';
 import { canAutoRecall, canRecall, parseRecallReply, recallableMessage, recallVersion, userRecall, visibleRecallReply } from './context-coverage.js';
 import { alignCompactionPack, batchLayout, exclusionReason, fitCompactionText, isSummary, planBatches, planCompaction, selectCompactionWindow, verifiedHistory } from './compaction.js';
-import { computeRoomContextHealth } from './context-health.js';
+import { computeRoomContextHealth, HANDOFF_AUTO_THRESHOLD } from './context-health.js';
 import { buildHandoffBrief } from './handoff-brief.js';
 import { callLimit, compileWorkflow, WorkflowError, type SavedWorkflow } from './workflow.js';
 import type { WorkflowProgress } from './workflow-runner.js';
@@ -68,11 +68,11 @@ import { assignPresetRoles, TEAM_PRESETS } from './presets.js';
 import {
   deriveSessionTitle,
   deriveTitleFromMessages,
-  exportSessionMarkdown,
   isLowSignalGreeting,
   rebuildTurns,
   type SessionStore,
 } from './store.js';
+import { exportSessionArchive, type SessionArchive } from './session-export.js';
 import {
   resolveAdapterCapabilities,
   type ActiveProtocol,
@@ -2970,6 +2970,7 @@ export class BrainstormRoom {
               : { lastSeenSeq: 0 }
             : {
                 windowSample: persistedRoot.windowSample,
+                lastWindowSample: persistedRoot.lastWindowSample,
                 lastReplySeq: persistedRoot.lastReplySeq,
                 sessionId: persistedRoot.sessionId,
                 lastSeenSeq: persistedRoot.lastSeenSeq,
@@ -3008,7 +3009,7 @@ export class BrainstormRoom {
       const ordinary = scenario === 'free-pass' && !hop && !opts.retryOf && !opts.inboxRelaySource;
       // Optional reads from the old binding must never keep a full thread alive.
       const queuedHandoff = ordinary && runtimeState.pendingHandoff === true;
-      const rotate = ordinary && autoHandoff && sample && sample.usedTokens >= sample.windowTokens * 0.85;
+      const rotate = ordinary && autoHandoff && sample && sample.usedTokens >= sample.windowTokens * HANDOFF_AUTO_THRESHOLD;
       const source = (opts.handoff || queuedHandoff || rotate) && (slotKind === 'primary' || slotKind === 'observer') && capabilities.supportsNativeResume
         ? this.handoffSource(agent, runtimeState, slotKind) : undefined;
       const handoff = source ? runtimeState : undefined;
@@ -3035,6 +3036,11 @@ export class BrainstormRoom {
       let latestVisibleSeq = 0;
       let observedWindow: WindowSample | undefined;
       let nativeCompacted = false;
+      // A resumed thread can lose telemetry during session_init or finish without a new reading.
+      // Never carry a historical reading across a new binding or native compaction.
+      const previousReading = (sessionId?: string) =>
+        !nativeCompacted && sessionId && sessionId === runtimeState.sessionId
+          ? runtimeState.windowSample ?? runtimeState.lastWindowSample : undefined;
       let nextCoverage: ContextCoverage | undefined;
       const reviewSeqs = scenario === 'free-pass' && effectivePermissionMode !== 'read-only'
         ? [...(this.uncertainInbox.get(agent.id) ?? [])] : [];
@@ -3413,6 +3419,7 @@ export class BrainstormRoom {
                     : undefined;
                 saveSlot({
                   sessionId: discoveredSessionId,
+                  lastWindowSample: previousReading(discoveredSessionId),
                   lastSeenSeq: discoveredSessionId === runtimeState.sessionId ? runtimeState.lastSeenSeq : 0,
                   lastReplySeq: discoveredSessionId === runtimeState.sessionId ? runtimeState.lastReplySeq : undefined,
                   deliveredSeqs: discoveredSessionId === runtimeState.sessionId ? runtimeState.deliveredSeqs : undefined,
@@ -3634,7 +3641,7 @@ export class BrainstormRoom {
           && observedWindow && promptSummary) {
         promptSummary = { ...promptSummary, windowSample: observedWindow,
           autoHandoffEligible: autoHandoff && capabilities.supportsNativeResume &&
-            (slotKind === 'primary' || slotKind === 'observer') && observedWindow.usedTokens >= observedWindow.windowTokens * 0.85 };
+            (slotKind === 'primary' || slotKind === 'observer') && observedWindow.usedTokens >= observedWindow.windowTokens * HANDOFF_AUTO_THRESHOLD };
       }
       if (writeScope !== 'none' && effectivePermissionMode !== 'read-only') {
         if (turn.overlapped || turn.attribution === 'shared') {
@@ -3751,7 +3758,9 @@ export class BrainstormRoom {
         // A local budget rejection cannot change the provider's window or delivery state.
         if (!promptAttempts.length) return;
         if (handoff) {
-          if (this.agentStates.get(agent.id) === persistedRoot) saveSlot({ ...handoff, windowSample: undefined });
+          if (this.agentStates.get(agent.id) === persistedRoot) {
+            saveSlot({ ...handoff, windowSample: undefined, lastWindowSample: handoff.windowSample ?? handoff.lastWindowSample });
+          }
           this.emit({ type: 'notice', level: 'warn', text: '交接未完成，未自动重放任务，请核对已产生的操作。' });
           return;
         }
@@ -3765,7 +3774,8 @@ export class BrainstormRoom {
           runtimeState.staticDelivery.sessionId === discoveredSessionId
             ? { ...runtimeState.staticDelivery, invalidated: true }
             : undefined;
-        if (!canKeepBaseline && !invalidatedStaticDelivery && !runtimeState.staticDelivery && !runtimeState.windowSample && !delivered.size) {
+        if (!canKeepBaseline && !invalidatedStaticDelivery && !runtimeState.staticDelivery &&
+            !runtimeState.windowSample && !runtimeState.lastWindowSample && !delivered.size) {
           return;
         }
         const { staticDelivery: _prevStatic, ...runtimeWithoutStatic } = runtimeState;
@@ -3773,6 +3783,7 @@ export class BrainstormRoom {
         saveSlot({
           ...(targetSessionId === runtimeState.sessionId ? runtimeWithoutStatic : { lastSeenSeq: 0 }),
           windowSample: undefined,
+          lastWindowSample: previousReading(targetSessionId),
           ...(targetSessionId
             ? {
                 sessionId: targetSessionId,
@@ -3873,6 +3884,7 @@ export class BrainstormRoom {
       saveSlot({
         sessionId: discoveredSessionId,
         ...(!unexpectedSessionSwitch && discoveredSessionId ? { lastReplySeq: saved.seq, windowSample: observedWindow } : {}),
+        lastWindowSample: observedWindow ? undefined : previousReading(discoveredSessionId),
         lastSeenSeq: unexpectedSessionSwitch ? 0 : Math.max(runtimeState.lastSeenSeq, latestVisibleSeq),
         ...(!unexpectedSessionSwitch && nextCoverage
           ? { coverage: { ...nextCoverage, ...(discoveredSessionId && requested.length ? { requested } : {}) } } : {}),
@@ -4884,6 +4896,8 @@ export class BrainstormRoom {
         let text = '';
         for await (const ev of adapter.invoke({ agent, prompt, cwd: scratch, permissionMode: 'read-only',
           allowEdit: false, timeoutMs: 60000, signal })) {
+          // A stopped CLI can still emit a final nonzero exit. Preserve the interruption reason below.
+          if (signal.aborted) break;
           if (ev.type === 'error' || ev.type === 'tool_use' || (ev.type === 'done' && ev.exitCode))
             throw new TaskNotAcceptedError('分析未完成，请重试。');
           if (ev.type === 'text_delta') text += ev.text;
@@ -6403,15 +6417,10 @@ export class BrainstormRoom {
     return this.runWithWaveController(executeCompaction, undefined, { kind: 'exclusive', requireIdleRoom: true });
   }
 
-  exportMarkdown(): string {
-    const agentStatesObj: Record<string, AgentRuntimeState> = {};
-    for (const [id, st] of this.agentStates.entries()) {
-      agentStatesObj[id] = st;
-    }
-    return exportSessionMarkdown({
-      meta: { ...this.meta, updatedAt: Date.now() },
-      messages: [...this.messages],
-      agentStates: agentStatesObj,
-    });
+  exportArchive(redact = false): SessionArchive {
+    const source = this.persisted && this.store
+      ? this.store.readForExport(this.sessionId)
+      : { record: { ...this.exportSnapshotRecord(), goal: this.getGoalSnapshot() } };
+    return exportSessionArchive(this.memoryCwd, source, redact);
   }
 }

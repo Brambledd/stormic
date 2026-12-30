@@ -1,5 +1,4 @@
-import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { saveSessionArchive } from './session-export.js';
 import { runDoctor } from '../adapters/registry.js';
 import { parseUserMentions } from '../core/mention.js';
 import { TEAM_PRESETS } from '../core/presets.js';
@@ -31,7 +30,7 @@ ${ansi.bold('可用命令（成员与执行设置仅当前进程生效）：')}
   ${ansi.cyan('/permission <read-only|edit|full>')}    实时切换执行权限：只读 / 改文件 / 全自动含命令（立即生效）
   ${ansi.cyan('/preset [id]')}                         查看或切换小队角色预设（balanced/arch-review/red-blue/product-ideation）
   ${ansi.cyan('/brief <文本|clear>')}                  设置或清空钉住的讨论背景（每轮置顶注入，不被截断）
-  ${ansi.cyan('/export [路径.md]')}                    导出本场讨论纪要为 Markdown
+  ${ansi.cyan('/export [--redact] [路径.zip]')}       导出日志、快照和附件（脱敏时省略附件和图片）
   ${ansi.cyan('/doctor')}                              检测本机 Agent CLI 可用状态
   ${ansi.cyan('Ctrl+C')}                               运行中按一次仅中止当前模型回合；空闲时退出
   ${ansi.cyan('/exit')} (或 ${ansi.cyan('/quit')})                     退出讨论室
@@ -148,9 +147,10 @@ export async function handleSlashCommand(
     }
 
     case '/export': {
-      const outPath = resolve(cwd, rest || `${room.sessionId}.md`);
-      writeFileSync(outPath, room.exportMarkdown(), 'utf-8');
-      console.log(ansi.green(`✔ 已导出讨论纪要至：${outPath}`));
+      const out = rest.replace(/^--redact(?:\s+|$)|\s+--redact$/, '').trim();
+      const redact = out !== rest;
+      if (/(?:^|\s)--redact/.test(out)) throw new Error('请使用 /export --redact [路径.zip]。');
+      await saveSessionArchive(cwd, room.exportArchive(redact), out);
       return {};
     }
 

@@ -75,6 +75,20 @@ it('allows a comparison with no differences, without a count or an invented sect
   expect(render).toHaveBeenLastCalledWith(null);
 });
 
+it('falls back if a delayed or mixed-version server returns a different mode under valid source labels', () => {
+  const render = vi.fn();
+  for (const [mode, presentation] of [
+    ['ab', { ...view, sources: ['A@1', 'B@1'] }],
+    ['ab', { ...view, order: ['consensus', 'divergences'] }],
+    ['ab', { order: view.order, sources: view.sources }],
+    ['a', { ...view, sources: ['A@1'] }],
+    ['b', { ...view, sources: ['B@1'] }],
+  ] as const) {
+    watchComparisonView(mode, { ...response, presentation }, () => true, render);
+    expect(render).toHaveBeenLastCalledWith(null);
+  }
+});
+
 it('keeps the original in shadow mode and recovers locally on bad responses and network errors', async () => {
   const render = vi.fn();
   const change = watchComparisonView('shadow', { ok: true, comparison }, () => true, render);

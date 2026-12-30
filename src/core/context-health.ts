@@ -1,7 +1,7 @@
 import { exclusionReason } from './compaction.js';
 import { DEFAULT_CONTEXT_POLICY } from './config.js';
 import { assembleTurnPrompts } from './context.js';
-import { currentWindow } from './context-capacity.js';
+import { currentWindow, SAMPLE_TTL, windowReading } from './context-capacity.js';
 import type {
   AgentConfig,
   AgentContextGapRange,
@@ -151,6 +151,7 @@ function buildAgentHealth(
 ): AgentContextHealth {
   const bound = Boolean(slot?.sessionId && slot?.binding);
   const sample = bound ? currentWindow(slot?.windowSample, now) : undefined;
+  const lastWindowSample = bound && !sample ? windowReading(slot?.windowSample ?? slot?.lastWindowSample, now) : undefined;
   const usageRatio =
     sample && sample.windowTokens > 0 ? sample.usedTokens / sample.windowTokens : undefined;
   const confidence = sample ? 'measured' : 'unknown';
@@ -170,7 +171,12 @@ function buildAgentHealth(
     agentName: agent.name,
     slot: slotKind,
     bound,
-    ...(sample ? { windowTokens: sample.windowTokens, usedTokens: sample.usedTokens, sampledAt: sample.sampledAt } : {}),
+    ...(sample ? {
+      windowTokens: sample.windowTokens, usedTokens: sample.usedTokens,
+      sampledAt: sample.sampledAt, sampleExpiresAt: sample.sampledAt + SAMPLE_TTL,
+    } : {}),
+    ...(lastWindowSample ? { lastWindowSample } : {}),
+    ...(autoHandoffEnabled && canHandoff ? { autoHandoffThreshold: HANDOFF_AUTO_THRESHOLD } : {}),
     ...(usageRatio !== undefined ? { usageRatio } : {}),
     confidence,
     cumulativeTokens,

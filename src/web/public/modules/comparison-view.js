@@ -17,12 +17,14 @@ function checkedView(mode, data, counts) {
   const view = data.presentation;
   if (!view || Object.keys(view).some(key => !['order', 'badge', 'sources'].includes(key))) return null;
   const { order, badge, sources } = view;
-  const sections = Object.keys(counts).filter(key => counts[key] > 0);
-  if (!Array.isArray(order) || order.length !== sections.length || !sections.every(key => order.includes(key))) return null;
-  if (badge !== undefined && badge !== counts.divergences) return null;
-  if (!Array.isArray(sources) || sources.length !== mode.length ||
-      !sources.every(s => typeof s === 'string' && /^[AB]@[0-9]{1,8}$/.test(s)) ||
-      ![...mode].every(id => sources.some(s => s[0] === id.toUpperCase()))) return null;
+  const sections = ['consensus', 'divergences'].filter(key => counts[key] > 0);
+  if (mode.includes('a')) sections.reverse();
+  if (!Array.isArray(order) || order.length !== sections.length || !sections.every((key, i) => order[i] === key)) return null;
+  if (badge !== (mode.includes('b') && counts.divergences ? counts.divergences : undefined)) return null;
+  // B wraps A. A valid source name in the wrong position is still the wrong chain.
+  const chain = mode === 'ab' ? 'BA' : mode.toUpperCase();
+  if (!Array.isArray(sources) || sources.length !== chain.length ||
+      !sources.every((s, i) => typeof s === 'string' && s[0] === chain[i] && /^[AB]@[0-9]{1,8}$/.test(s))) return null;
   return view;
 }
 

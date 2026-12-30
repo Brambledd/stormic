@@ -354,6 +354,49 @@ function appendNote(container, text, kind = '') {
   return p;
 }
 
+function appendRepoGroup(label, files, canWrite) {
+  if (!files.length) return;
+  const staged = files[0].layer === 'staged';
+  const action = staged ? 'unstage' : 'stage';
+  const group = document.createElement('section');
+  group.className = 'git-file-group';
+  group.setAttribute('aria-label', label);
+  const head = document.createElement('div');
+  head.className = 'git-section-head';
+  const title = document.createElement('h3');
+  title.textContent = label;
+  const meta = document.createElement('div');
+  meta.className = 'git-section-meta';
+  const count = document.createElement('span');
+  count.textContent = fileCount(files.length);
+  meta.append(count);
+  const eligible = files.filter(isEligibleForQuickStage);
+  if (canWrite && eligible.length) {
+    const batch = document.createElement('button');
+    batch.type = 'button';
+    batch.className = 'mini-link';
+    batch.textContent = staged ? t('全部取消') : t('暂存本组');
+    batch.disabled = state.git.busyOp;
+    // Both tracked edits and untracked files share Git's unstaged layer.
+    batch.addEventListener('click', () => void runBatchStage(action, {
+      fileIds: eligible.map(f => f.fileId),
+    }));
+    meta.append(batch);
+  }
+  head.append(title, meta);
+  group.append(head);
+  for (const f of files) {
+    const quick = canWrite && isEligibleForQuickStage(f) ? {
+      symbol: staged ? '−' : '+',
+      title: `${staged ? t('取消暂存') : t('暂存')} ${f.path}`,
+      disabled: state.git.busyOp,
+      onClick: () => void runBatchStage(action, { fileIds: [f.fileId] }),
+    } : null;
+    group.append(buildFileRow(f, () => void openRepoFileDiff(f), quick));
+  }
+  el.gitFilesList.append(group);
+}
+
 function renderRepoTab(s) {
   el.gitBannerArea.innerHTML = '';
   el.gitFilesList.innerHTML = '';
@@ -559,80 +602,14 @@ function renderRepoTab(s) {
     summary.textContent = Object.entries(labels).filter(([k])=>counts[k]).map(([k, v]) => `${v} ${counts[k]}`).join('   ·   ');
     el.gitFilesList.append(summary);
   }
-  const stagedFiles = s.files.filter((f) => f.layer === 'staged');
-  const unstagedFiles = s.files.filter((f) => f.layer === 'unstaged');
-  const eligibleStaged = stagedFiles.filter(isEligibleForQuickStage);
+  const stagedFiles = s.files.filter(f => f.layer === 'staged');
+  const unstagedFiles = s.files.filter(f => f.layer === 'unstaged');
+  const tracked = unstagedFiles.filter(f => f.kind !== 'untracked');
+  const untracked = unstagedFiles.filter(f => f.kind === 'untracked');
   const eligibleUnstaged = unstagedFiles.filter(isEligibleForQuickStage);
-
-  if (stagedFiles.length > 0) {
-    const head = document.createElement('div');
-    head.className = 'git-section-head';
-    const title = document.createElement('h3');
-    title.textContent = t('已暂存');
-    const meta = document.createElement('div');
-    meta.className = 'git-section-meta';
-    const countSpan = document.createElement('span');
-    countSpan.textContent = fileCount(stagedFiles.length);
-    meta.appendChild(countSpan);
-    if (canWrite && eligibleStaged.length > 0) {
-      const unstageAllBtn = document.createElement('button');
-      unstageAllBtn.type = 'button';
-      unstageAllBtn.className = 'mini-link';
-      unstageAllBtn.textContent = t('全部取消');
-      unstageAllBtn.disabled = state.git.busyOp;
-      unstageAllBtn.addEventListener('click', () => void runBatchStage('unstage', { all: true }));
-      meta.appendChild(unstageAllBtn);
-    }
-    head.append(title, meta);
-    el.gitFilesList.appendChild(head);
-    for (const f of stagedFiles) {
-      const quick =
-        canWrite && isEligibleForQuickStage(f)
-          ? {
-              symbol: '−',
-              title: `${t('取消暂存')} ${f.path}`,
-              disabled: state.git.busyOp,
-              onClick: () => void runBatchStage('unstage', { fileIds: [f.fileId] }),
-            }
-          : null;
-      el.gitFilesList.appendChild(buildFileRow(f, () => void openRepoFileDiff(f), quick));
-    }
-  }
-
-  if (unstagedFiles.length > 0) {
-    const head = document.createElement('div');
-    head.className = 'git-section-head';
-    const title = document.createElement('h3');
-    title.textContent = t('未暂存与新文件');
-    const meta = document.createElement('div');
-    meta.className = 'git-section-meta';
-    const countSpan = document.createElement('span');
-    countSpan.textContent = fileCount(unstagedFiles.length);
-    meta.appendChild(countSpan);
-    if (canWrite && eligibleUnstaged.length > 0) {
-      const stageAllBtn = document.createElement('button');
-      stageAllBtn.type = 'button';
-      stageAllBtn.className = 'mini-link';
-      stageAllBtn.textContent = t('全部暂存');
-      stageAllBtn.disabled = state.git.busyOp;
-      stageAllBtn.addEventListener('click', () => void runBatchStage('stage', { all: true }));
-      meta.appendChild(stageAllBtn);
-    }
-    head.append(title, meta);
-    el.gitFilesList.appendChild(head);
-    for (const f of unstagedFiles) {
-      const quick =
-        canWrite && isEligibleForQuickStage(f)
-          ? {
-              symbol: '+',
-              title: `${t('暂存')} ${f.path}`,
-              disabled: state.git.busyOp,
-              onClick: () => void runBatchStage('stage', { fileIds: [f.fileId] }),
-            }
-          : null;
-      el.gitFilesList.appendChild(buildFileRow(f, () => void openRepoFileDiff(f), quick));
-    }
-  }
+  appendRepoGroup(t('已暂存'), stagedFiles, canWrite);
+  appendRepoGroup(t('未暂存'), tracked, canWrite);
+  appendRepoGroup(t('未跟踪'), untracked, canWrite);
 
   if (s.files.length === 0) {
     appendNote(el.gitFilesList, t('工作区干净，当前没有待审查或待提交的改动。'));
@@ -705,7 +682,13 @@ function renderRepoTab(s) {
     el.btnGitPrimary.title = t('打开提交核对窗口');
     el.btnGitPrimary.onclick = () => void openCommitReviewDialog();
   } else if (eligibleUnstaged.length > 0) {
+    const newCount = untracked.filter(isEligibleForQuickStage).length;
     el.gitFootHint.textContent = t('可点文件右侧 + 逐个暂存，或直接暂存全部并核对提交。');
+    if (newCount > 0 && newCount < eligibleUnstaged.length) {
+      el.gitFootHint.textContent = isEnglish()
+        ? `Stage & commit includes ${newCount} untracked ${newCount === 1 ? 'file' : 'files'}. Use Stage group to select one group.`
+        : `“暂存并提交”会包含 ${newCount} 个未跟踪文件。可点“暂存本组”单独选择。`;
+    }
     el.btnGitPrimary.textContent = `${t('暂存并提交 ·')} ${eligibleUnstaged.length}`;
     el.btnGitPrimary.disabled = state.git.busyOp;
     el.btnGitPrimary.title = t('暂存所有可安全提交的文件并打开提交核对窗口');

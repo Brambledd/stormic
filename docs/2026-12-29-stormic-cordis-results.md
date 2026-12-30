@@ -2,7 +2,7 @@
 
 2026-12-29 · 分支 `feat/cordis-plugin-runtime` · 基线 `0586074` · 推进计划见提交 `d82f569`
 
-**当前结论**　P1 和 P2 的本地可信插件实验通过。展示可在源码版 Web 中按需启用，默认关闭。评审选人仅完成离线回放。P0 的调度启动超时与 P3 的权限隔离验证仍未完成，不能开放真实调度或不可信代码。
+**当前结论（12 月 30 日）**　可信展示插件可在本机 Web 按需试用，建议继续默认关闭。P0 的取消测试已恢复。真实模型偶尔返回无法解析的对比，届时只能查看原文。桌面与远程入口保持关闭。评审选人仅完成离线回放，P3 权限隔离仍待验证。[新进程验收与限制](#p2-live)
 
 ## P0 · 对照与复现
 
@@ -83,7 +83,7 @@ node node_modules/typescript/bin/tsc -p experiments/cordis
 
 ### 复现命令
 
-从仓库根目录执行。9 个文件共 79 项通过。quick 检查了根类型和 48 个 Web 模块。额外的实验类型检查、浏览器回放和基准均通过。尚未运行全仓 full。
+从仓库根目录执行。12 月 29 日的 9 个文件共 79 项通过。quick 检查了根类型和 48 个 Web 模块。额外的实验类型检查、浏览器回放和基准均通过。当时尚未运行全仓 full。
 
 ```powershell
 node scripts/verify.mjs test tests/cordis-runtime.unit.test.ts tests/cordis-comparison.unit.test.ts tests/replies-search.unit.test.ts tests/cordis-comparison-pipeline.unit.test.ts tests/cordis-view.unit.test.ts tests/cordis-review-routing.unit.test.ts tests/workflow-iteration.unit.test.ts tests/dsh.unit.test.ts tests/memory-boundary.unit.test.ts --no-cache
@@ -92,3 +92,15 @@ node node_modules/typescript/bin/tsc -p experiments/cordis
 node --import tsx scripts/cordis-preview.mjs
 node --import tsx scripts/cordis-benchmark.mjs
 ```
+
+<a id="p2-live"></a>
+## 12 月 30 日 · 新进程验收与限制
+
+基于 `d82f569` 加本轮改动，Windows x64，Node 24.24.0，pnpm 11.24.0，Vitest 3.2.7。实验与本机 DSH 0.2.0-rc.2 均使用 Cordis 4.0.4，依赖锁未变。
+
+- **发布验证**　当轮 81 个文件共 1,110 项测试、类型检查、48 个 Web 模块语法检查和 Windows 桌面预览包冒烟通过。四组常规浏览器测试与当时额外运行的 Cordis 场景均通过。更新对比提示后重新构建，定向复测 10 个文件共 113 项通过，未重新打包。
+- **隔离与回退**　两个标签页复用同室缓存，各自保留视图。切室、跨工作区、断连、迟到响应和分析失败后，历史与草稿保持正确。手动重试只增加一次分析。桌面、远程以及关闭实验后重启的本机服务均不提供展示接口。
+- **调度与性能**　大仓库基线扫描约 1.51 秒，超过取消测试的 1 秒等待窗口。换用独立小工作区后保留原等待窗口和取消断言，单例连续通过三次。生产环境仍可能跳过超时快照。编译版 8 批各 24 路并发共 192 次展示请求全部通过。缓存基准三轮新增耗时 p95 分别为 2.811、2.550、2.221 ms。
+- **本地模型实测**　使用合成的离线笔记问题，两个 GLM-5.4 角色分别主张自动重试和人工确认。三版对比提示分别通过 1/4、1/3、3/3，早期出现 HTTP 409 和原文回退。最终版[示例](../tests/replies-search.unit.test.ts)使用两位成员的实际消息编号。每轮两次作答、一次只读分析，切换视图没有增加适配器调用。三轮成功不足以推断线上成功率。
+
+常规复测使用上节的仓库脚本及 `node scripts/verify.mjs full`。独立实测脚本、真实模型调用和原始报告只保留在本地，发布流程不依赖它们。清除 `STORMIC_CORDIS_COMPARISON` 并重启即可回退。

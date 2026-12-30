@@ -2,12 +2,18 @@ import { assembleTurnPrompts, ContextCapacityError, type AssembleTurnPromptsInpu
 import { DEFAULT_CONTEXT_POLICY } from './config.js';
 import type { BrainstormConfig, WindowSample } from './types.js';
 
-const SAMPLE_TTL = 30 * 60_000;
+export const SAMPLE_TTL = 30 * 60_000;
 
-export function currentWindow(sample?: WindowSample, now = Date.now()): WindowSample | undefined {
+/** Valid for display only. Capacity and rotation decisions require currentWindow. */
+export function windowReading(sample?: WindowSample, now = Date.now()): WindowSample | undefined {
   if (sample && Number.isSafeInteger(sample.sampledAt) && Number.isSafeInteger(sample.windowTokens) && Number.isSafeInteger(sample.usedTokens) &&
       sample.usedTokens > 0 && sample.usedTokens <= sample.windowTokens &&
-      sample.sampledAt <= now && now - sample.sampledAt < SAMPLE_TTL) return sample;
+      sample.sampledAt >= 0 && sample.sampledAt <= now) return sample;
+}
+
+export function currentWindow(sample?: WindowSample, now = Date.now()): WindowSample | undefined {
+  const reading = windowReading(sample, now);
+  if (reading && now - reading.sampledAt < SAMPLE_TTL) return reading;
 }
 
 export function anthropicThinkingTokens(effort?: string): number {

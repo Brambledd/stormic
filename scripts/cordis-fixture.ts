@@ -53,15 +53,15 @@ export async function comparisonFixture() {
         '为笔记生成唯一编号，重试时沿用。恢复连接后自动重试，失败时提示。',
     }));
   }
-  const launch = () => startWebServer({ config, cwd, store, port: 0, existingSession: store.loadSession('a')!,
+  const launch = (desktopToken?: string) => startWebServer({ config, cwd, store, port: 0, desktopToken, existingSession: store.loadSession('a')!,
     adapters: new Map([['codex', adapter]]), workspaceRegistryDir: join(cwd, 'registry') });
   let server = await launch();
   const post = (path: string, body: object) => fetch(server.url + '/api/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   return {
-    get url() { return server.url; }, calls, cwd, post, responses, store,
-    async restart() { await server.close(); server = await launch(); },
+    get url() { return server.url; }, adapter, calls, cwd, post, responses, store,
+    async restart(desktopToken?: string) { await server.close(); server = await launch(desktopToken); },
     async close() { await server.close(); rmSync(cwd, { recursive: true, force: true }); },
   };
 }

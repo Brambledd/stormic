@@ -4,6 +4,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
+import { pipeline } from 'node:stream/promises';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sanitizeAgentForClient } from '../core/config.js';
@@ -286,6 +287,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
   const authority = isIP(host) === 6 ? '[' + host + ']' : host;
   const publicDir = resolvePublicDir();
   const remote = !['localhost', '127.0.0.1', '::1'].includes(host);
+  const comparisonPlugins = comparisonPluginsEnabled(remote, options.desktopToken !== undefined);
   const wsl = !remote && options.desktopToken === undefined && (process.platform === 'win32' || options.wslLauncher)
     ? new WslSession(options.wslLauncher) : undefined;
   const cookieName = 'bs_' + randomBytes(10).toString('hex');
@@ -311,6 +313,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     cliOverrides: options.cliOverrides,
     roomCloseTimeoutMs: options.roomCloseTimeoutMs,
     isRemote: remote,
+    comparisonPlugins,
     workspaceRegistryDir: options.workspaceRegistryDir,
   });
   const phoneTailnet = remote
@@ -1093,14 +1096,18 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       }
 
       if (method === 'GET' && pathname === '/api/export') {
-        const md = room.exportMarkdown();
-        const filename = `${room.sessionId}.md`;
+        checkRoom();
+        const redact = parsedUrl.searchParams.get('redact');
+        if (redact !== null && redact !== '0' && redact !== '1') throw new RequestError(400, 'redact 参数仅支持 0 或 1。');
+        const { filename, stream } = room.exportArchive(redact === '1');
         res.writeHead(200, {
-          'Content-Type': 'text/markdown; charset=utf-8',
+          'Content-Type': 'application/zip',
+          'X-Content-Type-Options': 'nosniff',
           'Content-Disposition': `attachment; filename="${filename}"`,
           'Cache-Control': 'no-store',
         });
-        res.end(md);
+        // A disconnected client or a streaming error must not append JSON to a partial ZIP.
+        await pipeline(stream, res).catch(() => res.destroy());
         return;
       }
 
@@ -1661,7 +1668,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       }
 
       if (method === 'POST' && pathname === '/api/compare-replies/view') {
-        if (!comparisonPluginsEnabled(remote)) throw new RequestError(404, '对比插件未启用。');
+        if (!comparisonPlugins) throw new RequestError(404, '对比插件未启用。');
         const { sessionId, comparisonMode, consensus, divergences } = await readBody();
         if (sessionId !== room.sessionId) throw new RequestError(409, '会话已切换。');
         if (!isComparisonMode(comparisonMode) ||
@@ -1694,7 +1701,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           if (room.isBusy) runtime.track(room, pendingComparison, () => { /* Errors go to the HTTP caller. */ });
           const comparison = await pendingComparison;
           checkRoom();
-          if (!comparison.fallbackMarkdown && comparisonPluginsEnabled(remote) && isComparisonMode(body.comparisonMode)) {
+          if (!comparison.fallbackMarkdown && comparisonPlugins && isComparisonMode(body.comparisonMode)) {
             const display = await comparisonPresentation(runtime.id + '/' + room.sessionId, body.comparisonMode,
               comparison.consensus.length, comparison.divergences.length);
             checkRoom();

@@ -15,10 +15,12 @@ await withFixture('git', async ({ dir, shotsDir }) => {
   gitSync(['config', 'user.email', 'e2e@example.com']);
   const nestedRel = 'src/very/deep/nested/directory/with-an-extra-long-module-filename-for-layout-check.ts';
   mkdirSync(join(cwd, 'src/very/deep/nested/directory'), { recursive: true });
-  writeFileSync(join(cwd, '.gitignore'), '.stormic/\nstormic.config*.json\n', 'utf-8');
   writeFileSync(join(cwd, 'README.md'), '# Demo Project\n', 'utf-8');
   writeFileSync(join(cwd, nestedRel), 'export const status = "initial";\n', 'utf-8');
-  gitSync(['add', '.gitignore', 'README.md', nestedRel]);
+  // A later ignore rule must not hide edits to an already tracked file.
+  gitSync(['add', 'README.md', nestedRel]);
+  writeFileSync(join(cwd, '.gitignore'), `.stormic/\nstormic.config*.json\nignored.txt\n${nestedRel}\n`, 'utf-8');
+  gitSync(['add', '.gitignore']);
   gitSync(['commit', '-m', 'initial commit']);
   gitSync(['remote', 'add', 'origin', bareRemote]);
   gitSync(['remote','add','upstream',bareRemote]);
@@ -28,6 +30,7 @@ await withFixture('git', async ({ dir, shotsDir }) => {
   writeFileSync(join(cwd, 'README.md'), '# Demo Project\n\nPre-staged docs update.\n', 'utf-8');
   gitSync(['add', 'README.md']);
   writeFileSync(join(cwd, 'keep.txt'), 'untracked note should stay untracked\n', 'utf-8');
+  writeFileSync(join(cwd, 'ignored.txt'), 'ignored local note\n', 'utf-8');
 
   const agents = [
     {
@@ -92,7 +95,26 @@ await withFixture('git', async ({ dir, shotsDir }) => {
     // 3. Repo tab -> screenshot -> Diff -> Stage -> Prepare Commit -> Stale check -> Real Commit
     await page.locator('#git-tab-repo').click();
     await page.locator('#git-branch-count').getByText('· 本地 3').waitFor();
+    const list = page.locator('#git-files-list');
+    const group = name => list.getByRole('region', { name, exact: true });
+    await group('未暂存').waitFor();
+    assert.deepEqual(await list.locator('h3').allTextContents(), ['已暂存', '未暂存', '未跟踪']);
+    assert.equal(await list.getByText('ignored.txt', { exact: true }).count(), 0);
+    assert.equal(await group('已暂存').locator('.git-file-row').getAttribute('title'), 'README.md');
+    assert.equal(await group('未暂存').locator('.git-file-row').getAttribute('title'), nestedRel);
+    assert.equal(await group('未跟踪').locator('.git-file-row').getAttribute('title'), 'keep.txt');
     await page.screenshot({ path: join(shotsDir, 'desktop-default.png') });
+
+    for (const [label, path] of [['未暂存', nestedRel], ['未跟踪', 'keep.txt']]) {
+      await group(label).getByRole('button', { name: '暂存本组' }).click();
+      const undo = group('已暂存').getByRole('button', { name: '取消暂存 ' + path, exact: true });
+      await undo.waitFor();
+      assert.deepEqual(gitSync(['diff', '--cached', '--name-only']).split('\n').sort(), ['README.md', path].sort());
+      assert.equal(await group(label).count(), 0);
+      await undo.click();
+      await group(label).waitFor();
+      assert.equal(gitSync(['diff', '--cached', '--name-only']), 'README.md');
+    }
 
     const nestedRow = page.locator('#git-files-list .git-file-row', { hasText: 'with-an-extra-long-module-filename-for-layout-check.ts' }).first();
     await nestedRow.click();
@@ -151,6 +173,7 @@ await withFixture('git', async ({ dir, shotsDir }) => {
     const keepStagedRow = page.locator('#git-files-list .git-file-item', { hasText: 'keep.txt' }).first();
     await keepStagedRow.locator('.git-row-stage-btn').click();
     await page.locator('#btn-git-primary').getByText('暂存并提交 · 1').waitFor();
+    assert.deepEqual(await list.locator('h3').allTextContents(), ['未跟踪']);
 
     // Peer updates the tracked branch. A read must not touch refs or the dirty worktree.
     const peer = await mkdtemp(join(tmpdir(), 'bs-peer-'));

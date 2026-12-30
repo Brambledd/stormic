@@ -31,7 +31,15 @@ async function openView(url: string, query = '') {
   signals.push(signal);
   const stream = await fetch(url + '/api/events?view=browser&compact=1' + query, { signal: signal.signal });
   expect(stream.status).toBe(200);
-  const first = new TextDecoder().decode((await stream.body!.getReader().read()).value);
+  // A proxy can split the initial SSE event (even inside a UTF-8 character).
+  const reader = stream.body!.getReader();
+  const decoder = new TextDecoder();
+  let first = '';
+  while (!/(?:^|\n)data: [^\n]*\n/.test(first)) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error('Missing initial view state');
+    first += decoder.decode(value, { stream: true });
+  }
   const { state } = JSON.parse(first.split('\n').find(line => line.startsWith('data: '))!.slice(6));
   const headers = {
     'Content-Type': 'application/json', 'X-Brainstorm-View': 'browser',
@@ -69,9 +77,15 @@ it('routes only scoped local requests to the private WSL service and rejects sta
   const workerHeaders = { ...linux.headers, 'X-Brainstorm-Wsl': id };
   const state = await fetch(host.url + '/api/state', { headers: workerHeaders });
   expect((await state.json()).cwd).toBe(worker.cwd);
-  const markdown = await fetch(host.url + '/api/export?wsl=' + id, { headers: linux.headers });
-  expect(markdown.headers.get('content-disposition')).toContain(linux.state.sessionId + '.md');
-  await markdown.text();
+  const archive = await fetch(host.url + '/api/export?wsl=' + id, { headers: linux.headers });
+  expect(archive.status).toBe(200);
+  expect(archive.headers.get('content-disposition')).toContain('stormic-session-' + linux.state.sessionId + '.zip');
+  expect(archive.headers.get('content-type')).toBe('application/zip');
+  expect(archive.headers.get('cache-control')).toBe('no-store');
+  const bytes = Buffer.from(await archive.arrayBuffer());
+  expect(bytes.readUInt32LE()).toBe(0x04034b50);
+  expect(bytes.includes('snapshot.json')).toBe(true);
+  expect(bytes.readUInt32LE(bytes.length - 22)).toBe(0x06054b50);
   const created = await fetch(host.url + '/api/sessions/new', {
     method: 'POST', headers: workerHeaders, body: JSON.stringify({ memberIds: [] }),
   });

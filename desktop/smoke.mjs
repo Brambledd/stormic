@@ -15,7 +15,7 @@ const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'Stormic Desktop ')
 const profile = join(root, '用户数据');
 const project = join(root, '项目 A');
 const args = ['--user-data-dir=' + profile];
-const env = { ...process.env, APPDATA: root, USERPROFILE: root, HOME: root };
+const env = { ...process.env, APPDATA: root, USERPROFILE: root, HOME: root, STORMIC_CORDIS_COMPARISON: '1' };
 for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
 env.PATH = [root, join(process.env.SystemRoot, 'System32')].join(';');
 let app;
@@ -50,6 +50,7 @@ try {
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   const state = () => page.evaluate(async () => (await fetch('/api/state')).json());
   const initial = await state();
+  assert.equal(initial.capabilities.comparisonPlugins, undefined, 'Desktop must ignore the Web-only plugin flag');
   assert.equal(initial.cwd, join(profile, '讨论室'));
   assert.equal(initial.config.permissionMode, 'read-only');
   assert.deepEqual(initial.roomMemberIds, ['claude']);

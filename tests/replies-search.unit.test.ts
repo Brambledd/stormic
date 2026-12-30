@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { BrainstormRoom } from '../src/core/room.js';
+import { comparisonPrompt, parseComparison } from '../src/core/reply-comparison.js';
 import { SessionStore } from '../src/core/store.js';
 import { DEFAULT_CONFIG } from '../src/core/config.js';
 import { changeMemory } from '../src/core/memory-store.js';
@@ -65,6 +66,23 @@ it('freezes the question, keeps its uploads, does not resume or replace primary 
   expect(calls[3]!.sessionId).toBe('thread-1');
   expect(calls[3]!.prompt).toContain('SECRET-ANSWER');
   expect(calls[3]!.prompt).toContain('second-view');
+});
+
+it('gives the analyst a valid two-position example using the selected message numbers', async () => {
+  const { room } = fixture(i => 'reply-' + i);
+  await room.sendUserMessage('@alpha first');
+  await room.sendUserMessage('@alpha next');
+  const question = room.getMessages().findLast(m => m.role === 'user')!;
+  await room.reanswer(question.seq, 'beta');
+  const replies = room.getMessages().filter(m => m.seq > question.seq && m.role === 'agent');
+  const prompt = comparisonPrompt(question, replies, 2000);
+  const example = prompt.match(/^\{\n[\s\S]*?^\}$/m)![0];
+  const parsed = parseComparison(example, question, replies, 'third');
+  expect(parsed.fallbackMarkdown).toBeUndefined();
+  expect(parsed.divergences[0]?.positions.map(p => p.seq)).toEqual(replies.map(m => m.seq));
+  const broken = parseComparison(example.slice(0, -2), question, replies, 'third');
+  expect(broken.fallbackMarkdown).toBe(example.slice(0, -2));
+  expect(broken.divergences).toEqual([]);
 });
 
 it('compares only same-question replies in a disposable read-only context with cached and fallback views', async () => {

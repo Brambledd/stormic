@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG, saveConfig } from '../src/core/config.js';
 import { SessionStore } from '../src/core/store.js';
 import { startWebServer, type WebServerHandle } from '../src/web/server.js';
@@ -321,7 +321,9 @@ describe('Web hardening: config boundary, request guard, room switching', () => 
     }
   });
 
-  it('requires one-time login on remote bindings, including SSE, and rejects replay', async () => {
+  it('requires one-time login on remote bindings, including SSE, and rejects replay', async ({ onTestFinished }) => {
+    vi.stubEnv('STORMIC_CORDIS_COMPARISON', '1');
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     const handle = await startWebServer({ config:testConfig(), adapters:testAdapters(), cwd:newDir(), host:'0.0.0.0', port:0 });
     handles.push(handle);
     const base = 'http://127.0.0.1:' + handle.port;
@@ -338,7 +340,10 @@ describe('Web hardening: config boundary, request guard, room switching', () => 
     expect(cookie).toContain('HttpOnly');
     expect(cookie).toContain('SameSite=Strict');
     const headers = {cookie:cookie.split(';')[0]!};
-    expect((await fetch(base+'/api/state',{headers})).status).toBe(200);
+    const snapshot = await fetch(base+'/api/state',{headers});
+    expect(snapshot.status).toBe(200);
+    expect(await snapshot.json()).not.toHaveProperty('capabilities.comparisonPlugins');
+    expect((await json(base+'/api/compare-replies/view','POST',{},headers)).status).toBe(404);
     expect((await json(base+'/api/message','POST',{text:'test'},{...headers,Origin:'https://foreign.example'})).status).toBe(403);
   });
 

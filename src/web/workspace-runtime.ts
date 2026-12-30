@@ -1,7 +1,6 @@
 import { dataDirName } from '../core/brand.js';
 import { randomUUID } from 'node:crypto';
 import { RoomMessenger } from './room-messenger.js';
-import { comparisonPluginsEnabled } from './comparison-plugins.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runDoctor } from '../adapters/registry.js';
@@ -1056,6 +1055,7 @@ export class WorkspaceRuntime {
       readonly workspaceAvailability: WorkspaceAvailability;
       readonly workspaceAvailabilityReason?: string;
       readonly workspacesEnabled: boolean;
+      readonly comparisonPlugins: boolean;
       readonly registryRevision: number;
       readonly workspaces: readonly unknown[];
       readonly phoneLink?: unknown;
@@ -1115,7 +1115,7 @@ export class WorkspaceRuntime {
     return {
       backgroundSessions: true,
       capabilities: {
-        ...(comparisonPluginsEnabled(this.isRemote) ? { comparisonPlugins: true } : {}),
+        ...(extra.comparisonPlugins ? { comparisonPlugins: true } : {}),
         git: true,
         workspaces: extra.workspacesEnabled,
         worktrees: !this.isRemote,
