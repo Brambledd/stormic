@@ -254,6 +254,8 @@ export interface WindowSample {
   readonly usedTokens: number;
   readonly windowTokens: number;
   readonly sampledAt: number;
+  /** Explicit raw window requested on this invocation, if any. */
+  readonly requestedWindowTokens?: number;
 }
 
 export interface TurnPromptSummary {
@@ -432,6 +434,13 @@ export interface AdapterInboxConfig {
   readonly env: Record<string, string>;
 }
 
+export interface CodexWindowPlan {
+  /** Advertised raw limit. Native telemetry may report a smaller usable window. */
+  readonly maxTokens?: number;
+  readonly requestedTokens?: number;
+  readonly compactAtTokens?: number;
+}
+
 export interface AdapterInvokeRequest {
   readonly onSpawn?: () => void;
   readonly agent: AgentConfig;
@@ -440,7 +449,10 @@ export interface AdapterInvokeRequest {
   /** Role-separated prompt for stateless HTTP API adapters (system + alternating user/assistant turns). */
   readonly structuredPrompt?: StructuredPrompt;
   readonly cwd: string;
+  /** Optional caller-owned disposable state directory for a single isolated invocation. */
+  readonly transientStateDir?: string;
   readonly sessionId?: string;
+  readonly codexWindow?: CodexWindowPlan;
   readonly permissionMode: PermissionMode;
   /** @deprecated Derived from permissionMode !== 'read-only'. */
   readonly allowEdit: boolean;
@@ -829,6 +841,9 @@ export interface SessionMeta {
   /** True when explicitly renamed by the user so auto-titling never overwrites it. */
   titlePinned?: boolean;
   pinnedBrief?: string;
+  /** Per-room overrides, independent of the workspace defaults and other rooms. */
+  historyBudgetChars?: number;
+  codexWindows?: Record<string, { model: string; tokens: number }>;
   /** Explicit member agent IDs scoped to this room. `undefined` keeps legacy all-agents behavior. */
   memberIds?: string[];
   /** Provenance when this session was forked from an earlier message sequence. */
@@ -922,6 +937,7 @@ export interface AgentContextHealth {
   readonly sampleExpiresAt?: number;
   readonly lastWindowSample?: WindowSample;
   readonly autoHandoffThreshold?: number;
+  readonly codexWindow?: CodexWindowPlan;
   readonly cumulativeTokens: number;
   readonly lastSeenSeq: number;
   readonly gapCount: number;
@@ -939,6 +955,8 @@ export interface RoomHistoryHealth {
   readonly uncompactedMessages: number;
   readonly uncompactedChars: number;
   readonly historyBudgetChars: number;
+  readonly historyBudgetOverride?: number;
+  readonly autoCompactThreshold: number;
   readonly budgetUsageRatio: number;
   readonly lastCompactedSeq: number;
   readonly coveredMessageCount: number;

@@ -114,35 +114,69 @@ await withFixture('discussion', async ({ dir, shotsDir }) => {
       console.log('PASS 讨论面板高度、连续调整接力上限与 0 / 20 边界');
 
       const contextLabel = loc('#brief-trigger-label');
+      const trigger = loc('#btn-brief-trigger');
+      assert.equal(await trigger.getAttribute('title'), null);
+      await trigger.click();
+      const historyOptions = loc('#tray-history-options');
+      const historySize = size => loc('#tray-history-budget').getByText(new RegExp('/ ' + size + ' 字符')).waitFor();
+      await historyOptions.getByText('96K').click();
+      await historySize('96,000');
+      await historyOptions.getByText('自定义').click();
+      await historyOptions.locator('input').fill('80000');
+      await historyOptions.getByText('保存').click();
+      await historySize('80,000');
+      await page.reload();
+      await trigger.click();
+      await historySize('80,000');
+      await historyOptions.getByText('自动').click();
+      await historySize('24,000');
+      assert.match(await loc('#tray-window-meta').textContent(), /达到 80% 后空闲时自动压缩/);
+      await page.keyboard.press('Escape');
+      console.log('PASS 上下文入口无悬停说明、历史窗口预设、自定义、刷新恢复及还原默认值');
       const measure = (usedTokens, droppedMessages) => page.evaluate(async ({ usedTokens, droppedMessages }) => {
         const { state } = await import('/modules/state.js');
         const { renderContextTray } = await import('/modules/composer.js');
+        const { renderContextRibbon } = await import('/modules/timeline.js');
         state.nativeSessions.alpha = { bound: true, cumulativeTokens: 23858941 };
         // Context pressure comes from the health snapshot, independently of billed usage.
         state.contextHealth = {
-          history: { ...state.contextHealth?.history, projectedDropped: droppedMessages },
+          history: { ...state.contextHealth?.history, projectedDropped: droppedMessages, needsCompaction: droppedMessages >= 8 },
           agents: [{ agentId: 'alpha', slot: 'primary', bound: true, confidence: 'measured', cumulativeTokens: 23858941,
-            usedTokens: usedTokens * 1000, windowTokens: 100000, usageRatio: usedTokens / 100, sampledAt: Date.now() },
+            usedTokens: usedTokens * 1000, windowTokens: 100000, usageRatio: usedTokens / 100, sampledAt: Date.now(),
+            codexWindow: { maxTokens: 872000, compactAtTokens: 80000 } },
             { agentId: 'beta', slot: 'primary', bound: true, confidence: 'unknown',
               lastWindowSample: { usedTokens: 95000, windowTokens: 100000, sampledAt: Date.now() - 3600000 } }],
           needsAttention: usedTokens >= 78 || droppedMessages >= 8,
           attentionReason: usedTokens >= 78 ? 'window' : droppedMessages >= 8 ? 'history' : null,
         };
         renderContextTray();
+        renderContextRibbon();
       }, { usedTokens, droppedMessages });
       await measure(33, 0);
-      assert.equal(await contextLabel.textContent(), '视野 · 33%');
+      assert.equal(await contextLabel.textContent(), '33%');
       assert.ok(await loc('#brief-trigger-dot').isHidden());
+      const ribbon = loc('#context-ribbon');
+      await measure(79, 0);
+      assert.equal(await contextLabel.textContent(), '79%');
+      assert.ok(await ribbon.isHidden(), await ribbon.textContent());
+      await measure(79, 8);
+      assert.match(await ribbon.textContent(), /已省略 8 条消息/);
       await measure(78, 0);
-      assert.equal(await contextLabel.textContent(), '视野 · 78%');
+      assert.ok(await ribbon.isHidden(), await ribbon.textContent());
+      assert.equal(await contextLabel.textContent(), '78%');
+      assert.equal(await trigger.getAttribute('title'), null);
       await loc('#btn-brief-trigger').click();
+      assert.match(await loc('.tray-thread-card .tray-meta').first().textContent(), /达到 80% 时自动压缩/);
+      assert.equal(await loc('.tray-thread-bar').first().evaluate(el => el.style.getPropertyValue('--threshold')), '80%');
+      assert.ok(await loc('#tray-threads-sec').getByText('872K').isVisible());
+      assert.equal(await loc('#tray-threads-sec').getByText('1M').count(), 0);
       assert.match(await loc('.tray-thread-usage').first().innerText(), /78,000 \/ 100,000 tokens/);
       assert.match(await loc('.tray-thread-usage').first().innerText(), /剩余 22,000/);
       assert.match(await loc('#tray-history-budget').innerText(), /字符/);
       assert.equal(await loc('.tray-thread-status').last().textContent(), '上次 95%');
       const originalSize = page.viewportSize();
       await page.setViewportSize({ width: 390, height: 720 });
-      assert.ok(await loc('#brief-trigger-label span').isVisible());
+      assert.ok(await contextLabel.isVisible());
       assert.ok(await loc('#tray-context').evaluate(node => node.scrollWidth === node.clientWidth));
       await page.setViewportSize(originalSize);
       await page.evaluate(async () => {
@@ -152,7 +186,7 @@ await withFixture('discussion', async ({ dir, shotsDir }) => {
         renderContextTray();
       });
       await loc('#brief-trigger-dot').waitFor({ state: 'hidden' });
-      assert.equal(await contextLabel.textContent(), '视野 · 上次 95%');
+      assert.equal(await contextLabel.textContent(), '上次 95%');
       assert.equal(await loc('.tray-thread-status').first().textContent(), '上次 78%');
       await measure(33, 8);
       assert.match(await loc('#tray-window-meta').textContent(), /省略 8 条/);
@@ -160,7 +194,9 @@ await withFixture('discussion', async ({ dir, shotsDir }) => {
       await loc('#tray-compact').click();
       await loc('.msg-card-compaction').waitFor();
       await loc('#brief-trigger-dot').waitFor({ state: 'hidden' });
-      assert.equal(await contextLabel.textContent(), '视野');
+      assert.ok(await contextLabel.isHidden());
+      assert.ok(await loc('#btn-brief-trigger .context-ring').isVisible());
+      assert.match(await loc('#btn-brief-trigger').getAttribute('aria-label'), /房间上下文/);
       assert.ok(await loc('#brief-trigger-dot').isHidden());
       await loc('#btn-brief-trigger').click();
       assert.ok((await loc('.tray-thread-status').allTextContents()).every(label => label === '未建线程'));

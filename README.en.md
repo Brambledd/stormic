@@ -43,6 +43,18 @@ First, install and sign in to at least one AI command-line tool on your computer
 
 New workspaces default to **read-only**. To let agents change code, use the permissions button next to the message box and choose **Edit files** (改文件). **Full auto** (全自动) also allows commands to run. Use it only in projects you trust.
 
+### Creating plugins and migrating DSH plugins (experimental)
+
+Click **Plugins** at the top left or type `/plugins` in the room and press Enter. On narrow screens, open the sidebar first. The panel shows the built-in comparison plugins. When the comparison experiment is enabled in the local web app, choose a default view for new comparisons in this room and tab.
+
+Select **Create a plugin** and send “Show the current member’s token usage for this turn and flag totals above 10,000.” Each reply has its own check result. Choose **Revise** to work from a specific version or download a Cordis ZIP with `plugin.json`, `index.mjs` and synthetic examples. The JSON button opens a manual editor. Use × to exit. Cards can show one member’s usage, mapped activity, turn count and previous state. Running a project requires a host with the experimental portable v1 services.
+
+Generation requests use read-only access in an empty temporary directory without resuming a native session. Custom CLI adapters cannot generate drafts. A tool event stops generation but cannot undo actions already taken by an external CLI. Use trusted clients. Stormic checks declarations and synthetic examples without running model code, installing plugins or writing plugin files to the project. Room history is saved as usual.
+
+Select **Migrate a DSH plugin** or use `/dsh` to go straight to the migration page. Copy the general prompt or customize it by selecting the plugin's `package.json`, then its entry source and Cordis patch. You can add up to eight files, with a combined limit of 2 MiB including the manifest. The browser analyzes these files locally without uploading or running them. Going back to the plugin list keeps your selection. Closing the panel or switching rooms clears it.
+
+**Insert as draft** leaves sending up to you. Review the package details and add a source directory your agent can access. The prompt does not include source code. If the scan finds usage or turn-state fields, you can preview and download a read-only card draft. Field matches are tentative. The draft omits the original business logic and UI and cannot be installed directly. See the [experimental contract and validation scope](docs/2026-12-30-stormic-cordis-compat.md).
+
 ### Export a discussion archive
 
 Use the export button in the room toolbar or enter `/export [path.zip]` in the terminal room. For offline export, run `stormic export [sessionId] [path.zip]`. Omitting the ID selects the most recent session. All three entry points create a ZIP named `stormic-session-<sessionId>.zip` by default.

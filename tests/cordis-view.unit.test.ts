@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { comparisonMode, watchComparisonView } from '../src/web/public/modules/comparison-view.js';
+import { comparisonMode, setComparisonMode, watchComparisonView } from '../src/web/public/modules/comparison-view.js';
 
 const { state, apiFetch } = vi.hoisted(() => ({
   state: { comparisonPlugins: true, workspaceId: 'w', sessionId: '' }, apiFetch: vi.fn(),
@@ -17,6 +17,21 @@ beforeEach(({ task }) => {
   state.sessionId = task.id;
   state.workspaceId = 'w';
   apiFetch.mockReset();
+});
+
+it('sets a room default without dispatch and rejects disabled or unknown modes', () => {
+  expect(setComparisonMode('ab')).toBe(true);
+  expect(comparisonMode()).toBe('ab');
+  expect(setComparisonMode('external')).toBe(false);
+  expect(setComparisonMode('constructor')).toBe(false);
+  state.comparisonPlugins = false;
+  expect(setComparisonMode('a')).toBe(false);
+  expect(comparisonMode()).toBeUndefined();
+  state.comparisonPlugins = true;
+  expect(comparisonMode()).toBe('ab');
+  expect(setComparisonMode('off')).toBe(true);
+  expect(comparisonMode()).toBe('off');
+  expect(apiFetch).not.toHaveBeenCalled();
 });
 
 it('omits the mode when disabled and remembers each selection within its workspace and room', async () => {

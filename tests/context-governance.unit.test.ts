@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/core/config.js';
+import { buildCodexArgs } from '../src/adapters/codex.js';
 import { alignCompactionPack, groupSourceTurns, planBatches, selectCompactionWindow } from '../src/core/compaction.js';
 import { computeRoomContextHealth, summarizeCoverageGaps } from '../src/core/context-health.js';
 import { buildHandoffBrief } from '../src/core/handoff-brief.js';
@@ -97,6 +98,80 @@ function createRoomFixture(opts: {
 }
 
 describe('P0 Context Governance', () => {
+  it('changes only this room’s history budget and compacts at exactly 80%, never on rounded readings', async () => {
+    const { open, config, calls } = createRoomFixture({ contextPolicy: { autoCompactIdleMs: 20 } });
+    const messages: Message[] = Array.from({ length: 10 }, (_, i) => ({
+      id: String(i), seq: i + 1, timestamp: i + 1, role: i % 2 ? 'agent' : 'user',
+      senderId: i % 2 ? 'one' : 'user', senderName: i % 2 ? 'Astra' : 'You', content: 'a'.repeat(1920),
+    }));
+    const room = open({ ...open().exportSnapshotRecord(), messages });
+    expect(() => room.setContextWindow(null, 7_999)).toThrow(RangeError);
+    expect(() => room.setContextWindow(null, 256_001)).toThrow(RangeError);
+    room.setContextWindow(null, 24_001);
+    expect(room.getContextHealth().history).toMatchObject({
+      uncompactedChars: 19_200, budgetUsageRatio: 0.8, needsCompaction: false,
+    });
+    expect(config.contextBudgetChars).toBe(24_000);
+    expect(calls).toHaveLength(0);
+    const compacted = new Promise<void>(resolve => room.onEvent(e => {
+      if (e.type === 'session_compacted') resolve();
+    }));
+    room.setContextWindow(null, null);
+    expect(room.getContextHealth().history).toMatchObject({
+      autoCompactThreshold: 0.8, historyBudgetChars: 24_000, needsCompaction: true,
+    });
+    await compacted;
+    expect(room.getCompaction()?.preserveBindings).toBe(true);
+    await room.close();
+  });
+
+  it('requests a supported Codex window on resume and keeps the actual reading until the CLI reports again', async () => {
+    const { open, cwd, config, state, store, calls } = createRoomFixture();
+    const agent = config.agents[0]!;
+    agent.model = 'fixture-model';
+    agent.env = { CODEX_HOME: cwd };
+    writeFileSync(join(cwd, 'models_cache.json'), JSON.stringify({ models: [{
+      slug: agent.model, visibility: 'list', context_window: 272000, max_context_window: 872000,
+      effective_context_window_percent: 95,
+    }] }));
+    state.oneWindow = 258400;
+    const room = open();
+    await room.sendUserMessage('@one start');
+    const first = buildCodexArgs(calls[0]!, { isGitRepo: true });
+    expect(first).toContain('model_auto_compact_token_limit=206720');
+    expect(first.join(' ')).not.toContain('model_context_window=');
+    expect(() => room.setContextWindow('two', 400000)).toThrow(RangeError);
+    for (const value of [0, -1, 400000.5, 872001, NaN]) {
+      expect(() => room.setContextWindow('one', value)).toThrow(RangeError);
+    }
+    room.setContextWindow('one', 400000);
+    room.setContextWindow(null, 96000);
+    expect(room.getContextHealth().agents[0]).toMatchObject({
+      windowTokens: 258400, codexWindow: { requestedTokens: 400000, maxTokens: 872000, compactAtTokens: 304000 },
+    });
+    const id = room.sessionId;
+    await room.close();
+    const resumed = open(store.loadSession(id)!);
+    expect(resumed.contextBudgetChars).toBe(96000);
+    expect(open().getContextHealth().agents[0]?.codexWindow?.requestedTokens).toBeUndefined();
+    // The provider may report less usable space than the local catalog predicts.
+    state.oneWindow = 360000;
+    await resumed.sendUserMessage('@one continue');
+    const args = buildCodexArgs(calls[1]!, { isGitRepo: true });
+    expect(args.slice(-7)).toEqual(['-c', 'model_context_window=400000', '-c',
+      'model_auto_compact_token_limit=304000', 'resume', 'codex-thread-1', '-']);
+    expect(resumed.getContextHealth().agents[0]).toMatchObject({
+      windowTokens: 360000, codexWindow: { compactAtTokens: 288000 },
+    });
+    resumed.setContextWindow('one', null);
+    expect(resumed.getContextHealth().agents[0]?.codexWindow?.compactAtTokens).toBe(206720);
+    resumed.setContextPolicy({ autoCompact: false });
+    await resumed.sendUserMessage('@one next');
+    expect(buildCodexArgs(calls[2]!, { isGitRepo: true }).join(' ')).not.toMatch(/model_(context_window|auto_compact)/);
+    expect(store.loadSession(id)?.meta.codexWindows).toBeUndefined();
+    await resumed.close();
+  });
+
   it('enables autoCompact by default in config policy', () => {
     const { config } = createRoomFixture();
     expect(config.contextPolicy).toMatchObject({

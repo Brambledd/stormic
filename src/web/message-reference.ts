@@ -69,7 +69,7 @@ export function resolveBranchGroup(room: BrainstormRoom, inputs: NormalizedBranc
       lcaSeq: d.lcaSeq, messageCount: d.totalDeltaCount, dedupedCount,
     }));
     return { previews, totalCount: previews.reduce((sum, p) => sum + p.messageCount, 0),
-      refs: prompt === undefined ? undefined : buildBranchSnapshots(room.sessionId, branches, prompt, room.getConfig().contextBudgetChars) };
+      refs: prompt === undefined ? undefined : buildBranchSnapshots(room.sessionId, branches, prompt, room.contextBudgetChars) };
   } catch (err) {
     if (err instanceof BranchRefError) throw new RequestError(err.status, err.message);
     throw err;
@@ -104,7 +104,7 @@ export function resolveBranchRef(
       sourceSessionId: input.sessionId,
       divergence,
       promptText: text,
-      contextBudgetChars: room.getConfig().contextBudgetChars,
+      contextBudgetChars: room.contextBudgetChars,
     });
   } catch (err) {
     if (err instanceof BranchRefError) {
@@ -139,7 +139,7 @@ export function previewBranchRef(
     });
     const maxBudgetChars = Math.min(
       MAX_BRANCH_REF_SNAPSHOT_CHARS,
-      Math.max(0, messageCharLimit(room.getConfig().contextBudgetChars) - 420),
+      Math.max(0, messageCharLimit(room.contextBudgetChars) - 420),
     );
     const tail = divergence.deltaMessages.slice(-4).map((m) => {
       const flat = m.content.replace(/```[\s\S]*?```/g, '[代码]').replace(/\s+/g, ' ').trim();
@@ -204,7 +204,7 @@ export function resolveQuote(
       throw new RequestError(400, '引用数量超出范围。');
     }
     const sourceIds: string[] = [];
-    const share = Math.floor((messageCharLimit(room.getConfig().contextBudgetChars) - text.length - 64) / q.sources.length);
+    const share = Math.floor((messageCharLimit(room.contextBudgetChars) - text.length - 64) / q.sources.length);
     let truncated = false;
     const blocks = q.sources.map(item => {
       const msg = room.getMessages().find(m => m.id === item?.messageId && m.role === 'agent');
@@ -243,7 +243,7 @@ export function resolveQuote(
     // Selection text comes from rendered Markdown and is explicitly labelled as a user excerpt.
     content = q.kind === 'full' ? msg.content.trim() : excerpt;
   }
-  const limit = messageCharLimit(room.getConfig().contextBudgetChars) - text.length - (source.senderName?.length ?? 0) - 64;
+  const limit = messageCharLimit(room.contextBudgetChars) - text.length - (source.senderName?.length ?? 0) - 64;
   if (!content || limit < 32) throw new RequestError(409, '引用为空或剩余上下文不足，请缩短问题或移除引用。');
   return { ...source, excerpt: truncateHeadTail(content, limit), ...(content.length > limit && { truncated: true }) };
 }

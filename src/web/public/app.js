@@ -29,6 +29,7 @@ import {
 } from './modules/git-panel.js';
 import {
   bindInspectorEvents,
+  closeMobileDrawers,
   initInspector,
   openInspectorTab,
   renderDecisionLedger,
@@ -113,6 +114,7 @@ initInspector({
 });
 
 initComposer({
+  closeMobileDrawers,
   openWorkflow,
   openNodeStudio,
   openRolePresets,

@@ -1,5 +1,7 @@
 import { isEnglish, t } from './i18n.js';
 import { openLineageMap } from './lineage-map.js';
+import { openPlugins } from './plugins.js';
+import { showPluginProject } from './plugin-project.js';
 import { scrollController } from './scroll-controller.js';
 import { matchMentionTrigger } from '../mention-trigger.js';
 import { crossRoomQuote, openMail, mailTargets } from './room-mail.js';
@@ -30,6 +32,7 @@ import { bindImages, draftImages, setImages } from './images.js';
 import { resolveAgentVisual } from './visuals.js';
 
 let hooks = {
+  closeMobileDrawers: () => {},
   openNodeStudio: () => {},
   openRolePresets: () => {},
   openGitPanel: () => {},
@@ -113,6 +116,10 @@ export function renderComposerQuote() {
 }
 
 export function setComposerQuote(quote) {
+  if (quote && state.pluginCreation) {
+    toast(t('请先退出插件创建'));
+    return false;
+  }
   if (quote && (state.activeQuote || state.composerMode !== 'free')) {
     const effects = [
       state.composerMode !== 'free' && t('切回普通消息'),
@@ -133,6 +140,7 @@ export function clearComposerQuote() {
 
 function composerDraft() {
   return {
+    pluginCreation: state.pluginCreation,
     images: draftImages,
     text: el.msgInput.value, quote: state.activeQuote, mode: state.composerMode,
     options: [...state.voteOptions], pendingOption: el.voteOptionInput.value,
@@ -204,6 +212,7 @@ export function restoreSessionDraft(key) {
   state.draftsBySession.delete(key);
   el.msgInput.value = saved?.text ?? '';
   state.activeQuote = saved?.quote ?? null;
+  state.pluginCreation = saved?.pluginCreation;
   state.voteOptions = [...(saved?.options ?? [t('方案 A'), t('方案 B')])];
   el.voteOptionInput.value = saved?.pendingOption ?? '';
   el.rtRounds.value = saved?.rounds ?? '1';
@@ -660,6 +669,10 @@ function getCommandCandidates(query) {
   const commands = COMMAND_ITEMS.map(item => ({ ...item, title: t(item.title), desc: t(item.desc), group: t(item.group) }));
   const q = query.trim().replace(/^\//, '').toLowerCase();
   if (!q) return commands;
+  if (q === 'dsh') return [{
+    id: 'dsh', cmd: '/dsh', group: t('插件'), title: t('迁移 DSH 插件'),
+    desc: t('本机分析 Cordis 插件，生成迁移提示词和只读卡片草案'),
+  }];
   const exact = commands.find(item => item.cmd === '/' + q);
   if (exact) return [exact];
   const matches = commands.filter(item =>
@@ -754,6 +767,29 @@ async function compactHistory() {
   }
 }
 
+export function startPluginCreation(receipt) {
+  if (!state.sessionId || state.pluginContract?.version !== 1) return;
+  if (state.composerMode !== 'free' || state.activeQuote || draftImages.length)
+    return toast(t('请先切回普通消息并处理引用和附件'));
+  if (state.isBusy || state.activeTurns.size) return toast(t('请等当前任务结束后再创建插件'));
+  hooks.closeMobileDrawers();
+  state.pluginCreation = { base: receipt };
+  setComposerMode('free');
+}
+
+function showPlugins(opener, migrate = false) {
+  closeAllPopovers();
+  openPlugins({
+    opener, migrate, create: startPluginCreation,
+    canInsert: () => !state.pluginCreation && Boolean(state.sessionId) && state.composerMode === 'free' && !el.msgInput.value &&
+      !draftImages.length && !state.activeQuote,
+    insert(text) {
+      hooks.closeMobileDrawers();
+      appendDraft(text);
+    },
+  });
+}
+
 async function applyCommandChoice(item, searching) {
   if (item.to || item.id === 'mail') {
     closeAllPopovers();
@@ -812,6 +848,10 @@ async function applyCommandChoice(item, searching) {
       break;
     case 'git':
       hooks.openGitPanel();
+      break;
+    case 'plugins':
+    case 'dsh':
+      showPlugins(searching ? el.btnCmdTrigger : el.msgInput, item.id === 'dsh');
       break;
     case 'nodes':
       void hooks.openNodeStudio(null);
@@ -967,23 +1007,12 @@ export function renderContextTray() {
   const ring = el.btnBriefTrigger.querySelector('.context-ring');
   ring.dataset.tone = windowTone(reading);
   ring.style.setProperty('--usage', reading ? percent(reading.ratio) : '0%');
-  const details = [t('房间上下文')];
   if (reading) {
-    const value = (reading.last ? t('上次') + ' ' : '') + percent(reading.ratio);
-    const number = document.createElement('span');
-    number.textContent = value;
-    label.replaceChildren(t('视野') + ' · ', number);
-    details.push(peak.name + ' ' + value, sampleTime(reading));
+    label.textContent = (reading.last ? t('上次') + ' ' : '') + percent(reading.ratio);
   } else {
-    label.textContent = state.pinnedBrief ? t('视野 · 背景') : t('视野');
+    label.textContent = state.pinnedBrief ? (isEnglish() ? 'Pinned' : '背景') : '';
   }
-  if (metrics.maintenanceRunning) details.push(t('后台整理历史中…'));
-  else if (metrics.unfinished) details.push(isEnglish() ? 'Compaction incomplete' : '上次压缩未完成');
-  else if (metrics.health?.history?.needsCompaction) details.push(t('讨论室历史') + ' ' + percent(metrics.health.history.budgetUsageRatio));
-  if (metrics.dropped > 0) details.push(isEnglish() ? `${metrics.dropped} omitted` : `新线程预计省略 ${metrics.dropped} 条`);
-  if (metrics.maxGapCount > 0) details.push(isEnglish() ? `${metrics.maxGapCount} gaps` : `历史缺口 ${metrics.maxGapCount} 条`);
-  el.btnBriefTrigger.title = details.filter(Boolean).join(' · ');
-  el.btnBriefTrigger.setAttribute('aria-label', el.btnBriefTrigger.title);
+  el.btnBriefTrigger.setAttribute('aria-label', [t('房间上下文'), peak?.name, label.textContent].filter(Boolean).join(' · '));
   document.getElementById('brief-trigger-dot').classList.toggle('hidden', !metrics.needsAttention && !metrics.maintenanceRunning);
   if (state.activePopover === 'brief') renderContextTraySections(metrics);
 }
@@ -1019,21 +1048,24 @@ function renderContextTraySections(metrics) {
     const amount = count(history.uncompactedChars) + ' / ' + count(history.historyBudgetChars);
     const caption = document.createElement('div');
     caption.className = 'tray-thread-row';
-    caption.textContent = isEnglish() ? `Uncompacted · ${amount} characters` : `未压缩 · ${amount} 字符`;
+    caption.textContent = isEnglish() ? `${amount} characters` : `${amount} 字符`;
     const value = document.createElement('strong');
     value.textContent = percent(ratio);
     caption.append(value);
-    budget.append(caption, usageBar(ratio, history.needsCompaction ? 'warn' : 'normal'));
+    budget.append(usageBar(ratio, history.needsCompaction ? 'warn' : 'normal',
+      history.autoCompactEnabled && history.autoCompactThreshold), caption);
   }
-  const total = history?.totalMessages ?? state.messages.length;
+  renderWindowOptions(document.getElementById('tray-history-options'), null, history?.historyBudgetOverride,
+    history?.historyBudgetChars ? 256000 : null);
   const milestone = history?.lastCompactedSeq || state.compaction?.upToSeq;
-  const parts = [
-    isEnglish() ? `${total} messages` : `共 ${total} 条消息`,
-    milestone ? `${t('里程碑截至')} #${milestone}` : t('尚未生成里程碑'),
-  ];
+  const parts = [];
   if (metrics.maintenanceRunning) parts.push(t('后台整理历史中…'));
   else if (history?.autoCompactPausedReason) parts.push(history.autoCompactPausedReason);
-  else if (history?.autoCompactEnabled) parts.push(t('自动后台整理已开启'));
+  else if (history?.autoCompactEnabled && history.autoCompactThreshold) {
+    const threshold = percent(history.autoCompactThreshold);
+    parts.push(isEnglish() ? `Auto-compact when idle at ${threshold}` : `达到 ${threshold} 后空闲时自动压缩`);
+  }
+  if (milestone) parts.push(`${t('里程碑截至')} #${milestone}`);
   if (metrics.dropped > 0) parts.push(isEnglish() ? `New thread omits ${metrics.dropped}` : `新线程预计省略 ${metrics.dropped} 条`);
   if (metrics.unfinished) parts.push(isEnglish()
     ? `Last compaction incomplete (draft ${metrics.unfinished})` : `上次压缩未完成（草稿 ${metrics.unfinished}）`);
@@ -1076,6 +1108,7 @@ function createThreadCard(key) {
       <strong class="tray-thread-status"></strong>
     </div>
     <div class="tray-thread-usage"></div>
+    <div class="window-options" role="group"></div>
     <div class="tray-thread-row">
       <span class="tray-meta"></span>
       <div class="tray-sec-actions">
@@ -1091,6 +1124,97 @@ function showContextError(err) {
   else toast(err.message, 'error');
 }
 
+function renderWindowOptions(group, agentId, selected, max) {
+  if (!max) {
+    group.replaceChildren();
+    delete group.dataset.key;
+    return;
+  }
+  const room = scopeKey();
+  const key = JSON.stringify([room, agentId, selected, max, isEnglish()]);
+  const disabled = state.isBusy || state.strictBlind || state.contextHealth?.history?.maintenanceRunning;
+  if (group.dataset.key === key) {
+    for (const control of group.querySelectorAll('button,input')) {
+      control.disabled = disabled || group.hasAttribute('aria-busy');
+    }
+    return;
+  }
+  group.dataset.key = key;
+  group.replaceChildren();
+  const history = agentId === null;
+  const min = history ? 8000 : 32000;
+  const units = history ? (isEnglish() ? 'characters' : '字符') : 'tokens';
+  const caption = document.createElement('span');
+  caption.textContent = history ? (isEnglish() ? 'History' : '历史窗口') : (isEnglish() ? 'Window' : '模型窗口');
+  group.setAttribute('aria-label', caption.textContent + ' (' + units + ')');
+  group.append(caption);
+  const options = history ? [48000, 96000, 192000] : [200000, 400000, max];
+  const presets = [...new Set(options.filter(size => size <= max))];
+  function button(parent, text, onClick, pressed) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = text;
+    btn.disabled = Boolean(disabled);
+    if (pressed !== undefined) btn.setAttribute('aria-pressed', String(pressed));
+    btn.onclick = onClick;
+    parent.append(btn);
+    return btn;
+  }
+  async function save(size) {
+    if (group.hasAttribute('aria-busy') || scopeKey() !== room) return;
+    if (size === (selected ?? null)) {
+      form.hidden = true;
+      return;
+    }
+    const epoch = state.epoch;
+    group.setAttribute('aria-busy', 'true');
+    contextActionError.textContent = '';
+    for (const control of group.querySelectorAll('button,input')) control.disabled = true;
+    try {
+      const res = await apiFetch('/api/context/window', {
+        method: 'PATCH', body: JSON.stringify({ agentId, size }),
+      });
+      if (scopeKey() !== room || epoch !== state.epoch) return;
+      if (!(state.contextHealth?.computedAt > res.contextHealth.computedAt)) state.contextHealth = res.contextHealth;
+      if (!history) toast(isEnglish() ? 'Window change applies next turn' : '下轮生效，实际容量以模型回报为准');
+    } catch (err) {
+      if (scopeKey() === room) showContextError(err);
+    } finally {
+      group.removeAttribute('aria-busy');
+      if (scopeKey() === room) renderContextTray();
+    }
+  }
+  button(group, isEnglish() ? 'Auto' : '自动', () => save(null), !selected);
+  for (const size of presets) {
+    const text = size % 1000 === 0 ? size / 1000 + 'K' : count(size);
+    button(group, text, () => save(size), selected === size);
+  }
+  const custom = Boolean(selected && !presets.includes(selected));
+  const form = document.createElement('form');
+  form.hidden = true;
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.inputMode = 'numeric';
+  input.min = min;
+  input.max = max;
+  input.required = true;
+  input.placeholder = min + '–' + max;
+  input.setAttribute('aria-label', caption.textContent + ' (' + units + ')');
+  const edit = button(group, custom ? count(selected) : t('自定义'), () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) {
+      input.value = selected || '';
+      input.select();
+      input.focus();
+    }
+  }, custom);
+  form.append(input, units);
+  button(form, t('保存'), null).type = 'submit';
+  button(form, t('取消'), () => { form.hidden = true; edit.focus(); });
+  form.onsubmit = e => { e.preventDefault(); void save(input.valueAsNumber); };
+  group.append(form);
+}
+
 function updateThreadCard(card, item) {
   const { name, reading, active, agentId } = item;
   const tone = windowTone(reading);
@@ -1101,6 +1225,10 @@ function updateThreadCard(card, item) {
   const status = card.querySelector('.tray-thread-status');
   const usage = card.querySelector('.tray-thread-usage');
   const notes = [];
+  const plan = item.codexWindow;
+  const compactAt = plan?.compactAtTokens && state.contextHealth?.history?.autoCompactThreshold;
+  renderWindowOptions(card.querySelector('.window-options'), agentId, plan?.requestedTokens,
+    item.slot === 'primary' && plan?.maxTokens);
   usage.replaceChildren();
   status.dataset.tone = tone;
   status.classList.toggle('is-unknown', !reading);
@@ -1115,22 +1243,21 @@ function updateThreadCard(card, item) {
     const remaining = count(windowTokens - usedTokens);
     right.textContent = isEnglish() ? `${remaining} left` : `剩余 ${remaining}`;
     row.append(left, right);
-    usage.append(usageBar(ratio, tone, item.autoHandoffThreshold), row);
-    const time = sampleTime(reading);
-    if (time) notes.push(time);
+    usage.append(usageBar(ratio, tone, compactAt || item.autoHandoffThreshold), row);
     if (active) notes.push(t('更新中'));
-    else if (last) notes.push(t('仅供参考'));
+    else if (last) notes.push(sampleTime(reading) || t('仅供参考'));
     else if (item.autoHandoffImminent && item.canHandoff) notes.push(t('下轮自动交接'));
-    else if (item.autoHandoffThreshold && !item.pendingHandoff) {
+    else if (!compactAt && item.autoHandoffThreshold && !item.pendingHandoff) {
       const limit = percent(item.autoHandoffThreshold);
       notes.push(isEnglish() ? `Auto handoff at ${limit}` : `达到 ${limit} 自动交接`);
     }
   } else {
     status.textContent = active ? t('更新中') : item.bound ? t('暂无窗口采样') : t('未建线程');
   }
-  if (item.cumulativeTokens > 0) notes.push(`${t('累计')} ${formatTokenCount(item.cumulativeTokens)} tokens`);
+  if (compactAt && !item.pendingHandoff && !active && !reading?.last) {
+    notes.push(isEnglish() ? `Auto-compact at ${percent(compactAt)}` : `达到 ${percent(compactAt)} 时自动压缩`);
+  }
   if (item.gapCount > 0) notes.push(isEnglish() ? `${item.gapCount} history gaps` : `历史缺口 ${item.gapCount} 条`);
-  else if (item.summarizedGapCount > 0) notes.push(isEnglish() ? `${item.summarizedGapCount} summarized` : `已摘要覆盖 ${item.summarizedGapCount} 条`);
   const queued = item.pendingHandoff && !item.autoHandoffImminent;
   if (queued) notes.push(t('已预约下轮交接'));
   const meta = card.querySelector('.tray-meta');
@@ -1247,8 +1374,9 @@ export async function appendPinnedBrief(rawText) {
 }
 
 export function setComposerMode(mode, focus = true) {
+  if (mode !== 'free' && state.pluginCreation) return toast(t('请先退出插件创建'));
   state.composerMode = mode;
-  document.getElementById('attach-image').classList.toggle('hidden', mode !== 'free');
+  document.getElementById('attach-image').classList.toggle('hidden', mode !== 'free' || !!state.pluginCreation);
   document.getElementById('draft-images').classList.toggle('hidden', mode !== 'free');
   el.morphRt.classList.toggle('hidden', mode !== 'roundtable');
   el.morphVote.classList.toggle('hidden', mode !== 'vote');
@@ -1259,7 +1387,7 @@ export function setComposerMode(mode, focus = true) {
     renderVoteChips();
     el.msgInput.placeholder = t('输入待投票表决的问题，回车后各模型将并行论证并计票...');
   } else {
-    el.msgInput.placeholder = t('输入想法，@ 成员，/ 能力');
+    el.msgInput.placeholder = state.pluginCreation ? t('描述想创建或修改的插件…') : t('输入想法，@ 成员，/ 能力');
   }
   updatePrimaryButton();
   renderComposerQuote();
@@ -1433,6 +1561,18 @@ function directedDraftIssue(text) {
 
 export function updatePrimaryButton() {
   const busy = state.isBusy || state.activeTurns.size > 0 || state.activeProtocol === 'workflow';
+  const creation = state.pluginCreation;
+  document.getElementById('plugin-chip').hidden = !creation;
+  if (creation) {
+    if (creation.requestId && !busy) {
+      const message = state.messages.findLast(m => m.meta?.pluginRequest === creation.requestId &&
+        m.meta.pluginRoom === state.sessionId && m.meta.pluginDraft?.status === 'valid');
+      if (message) {
+        creation.base = message.meta.pluginDraft;
+      }
+    }
+    document.getElementById('plugin-chip-label').textContent = creation.base?.name || t('创建插件');
+  }
   const text = el.msgInput.value.trim();
   const hasImages = state.composerMode === 'free' && draftImages.length > 0;
   const hasText = hasImages ? draftImages.every(item => item.ready && !item.error) : text.length > 0;
@@ -1440,7 +1580,7 @@ export function updatePrimaryButton() {
   const intent = state.composerMode === 'free' && /^(?:请)?(?:帮我)?(问一下|问问|询问|通知|告诉)\s*([^，,：:\n]{1,64})[，,：:]\s*([\s\S]+)$/.exec(text);
   const matches = intent && state.sessions.filter(s => s.id !== state.sessionId && s.worktreeAvailable !== false &&
     s.displayTitle === intent[2].trim());
-  suggestion.hidden = hasImages || !matches || matches.length !== 1;
+  suggestion.hidden = !!creation || hasImages || !matches || matches.length !== 1;
   if (!suggestion.hidden) {
     const mode = ['通知', '告诉'].includes(intent[1]) ? 'notify' : 'ask';
     suggestion.textContent = t('起草跨室') + (mode === 'ask' ? t('提问') : t('通知')) + ' → ' + matches[0].displayTitle;
@@ -1490,6 +1630,14 @@ export function updatePrimaryButton() {
     el.btnForceSteer.classList.toggle('hidden', !canForceSteer);
   }
 
+  if (creation && busy) {
+    el.btnForceSteer?.classList.add('hidden');
+    document.getElementById('stop-all').classList.remove('hidden');
+    el.btnPrimaryAction.disabled = true;
+    el.btnPrimaryAction.textContent = t('生成中');
+    el.btnPrimaryAction.title = t('请等当前任务结束后再创建插件');
+    return;
+  }
   if (issue) {
     chip.hidden = false;
     chip.classList.add('warn');
@@ -1571,6 +1719,13 @@ async function submitComposer(forceMode) {
   const text = el.msgInput.value.trim();
 
   const staged = state.composerMode === 'free' ? draftImages : [];
+  const creation = state.pluginCreation;
+  if (creation) {
+    if (busy || forceMode === 'steer' || creation.submitting) return toast(t('请等当前任务结束后再创建插件'));
+    if (staged.length || state.activeQuote || state.composerMode !== 'free')
+      return toast(t('请先切回普通消息并处理引用和附件'));
+    if (state.pluginContract?.version !== 1) return toast(t('请先退出插件创建'));
+  }
   if (!text && !staged.length) return;
   if (staged.some(item => !item.ready || item.error)) return toast(t('请等附件读取完成，或移除读取失败的文件。'));
   const images = staged.filter(item => item.kind === 'image' && item.src);
@@ -1662,9 +1817,14 @@ async function submitComposer(forceMode) {
   updatePrimaryButton();
   safeRenderContextRibbon();
   const mode = forceMode === 'steer' ? 'steer' : 'auto';
-  const signature = JSON.stringify([sentWorkspaceId, sentSessionId, text, mode, sentQuote, staged.map(item => item.id)]);
+  const pluginCreation = creation ? { version: 1, baseDraftId: creation.base?.id } : undefined;
+  const signature = JSON.stringify([sentWorkspaceId, sentSessionId, text, mode, sentQuote, staged.map(item => item.id), pluginCreation]);
   const clientRequestId = retryDraft?.signature === signature ? retryDraft.clientRequestId : (crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'));
   retryDraft = undefined;
+  if (creation) {
+    creation.submitting = true;
+    creation.requestId = clientRequestId;
+  }
   try {
     const endpoint = attachments.length
       ? '/api/message/attachments'
@@ -1686,6 +1846,7 @@ async function submitComposer(forceMode) {
         }),
         sessionId: sentSessionId,
         clientRequestId,
+        pluginCreation,
         mode,
         ...(sentQuote
           ? {
@@ -1708,7 +1869,7 @@ async function submitComposer(forceMode) {
     if (receipt.quoteTruncated && sentScope === scopeKey()) toast(t('引文超出上下文预算，已保留首尾并标注省略'));
   } catch (err) {
     if (scopeKey() === sentScope) {
-      if (!el.msgInput.value.trim() && !draftImages.length && submitVersion === sentToken) {
+      if (!el.msgInput.value.trim() && !draftImages.length && submitVersion === sentToken && state.pluginCreation === creation) {
         retryDraft = { signature, clientRequestId };
         el.msgInput.value = text;
         if (staged.length) setImages(staged);
@@ -1719,10 +1880,13 @@ async function submitComposer(forceMode) {
         toast(`${t('发送失败（已保留你新编辑的草稿）：')}${err.message}`, 'error');
         return;
       }
-    } else if (!state.draftsBySession.get(sentScope)?.text && !state.draftsBySession.get(sentScope)?.images?.length) {
+    } else if (!state.draftsBySession.get(sentScope)?.text && !state.draftsBySession.get(sentScope)?.images?.length &&
+        state.draftsBySession.get(sentScope)?.pluginCreation === creation) {
       state.draftsBySession.set(sentScope, sentDraft);
     }
     toast(err.message, 'error');
+  } finally {
+    if (creation) creation.submitting = false;
   }
 }
 
@@ -1759,6 +1923,14 @@ function detectTriggers() {
 
 export function bindComposerEvents() {
   bindImages(updatePrimaryButton);
+  document.getElementById('plugin-leave').onclick = () => {
+    state.pluginCreation = undefined;
+    setComposerMode('free');
+  };
+  document.getElementById('plugin-manual').onclick = () => showPluginProject();
+  for (const button of document.querySelectorAll('.plugin-launch')) {
+    button.addEventListener('click', () => showPlugins(button));
+  }
   // Reflow a draft when the sidebars or delivery controls change the available width.
   let inputWidth = el.msgInput.clientWidth;
   new ResizeObserver(() => {

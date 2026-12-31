@@ -1,9 +1,143 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appendFile, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import { withFixture, runBrowser, fixtureInput } from './e2e-fixture.mjs';
 import { verifyWorkflow, verifyParallelWorkflow, verifyReviewWorkflow, verifyWorkflowPresets } from './workflow-browser.mjs';
+
+if (!process.argv.includes('--serve')) await withFixture('plugin-create', async ({ dir, shotsDir }) => {
+  const cwd = dir('empty');
+  assert.deepEqual(await readdir(cwd), []);
+  const agents = [{ id: 'designer', name: '设计师', enabled: true, role: '合成生成器', aliases: ['@设计师'],
+    adapter: 'openai-api', model: 'offline', apiBaseUrl: 'http://127.0.0.1:1' }];
+  await runBrowser({ cwd, registry: dir('registry'), agents, shotsDir, readOnly: true }, async ({ page, url }) => {
+    page.setDefaultTimeout(7000);
+    await page.goto(url);
+    await page.locator('#btn-copy-session-id').waitFor();
+    const before = await readdir(cwd);
+    const input = page.locator('#msg-input');
+    await input.fill('创建用量提醒');
+    await page.locator('#btn-plugins').click();
+    await page.locator('#btn-create-plugin').click();
+    await page.locator('#plugin-chip').waitFor();
+    assert.equal(await input.inputValue(), '创建用量提醒');
+    await input.press('Enter');
+    const receipt = page.locator('.plugin-receipt').filter({ hasText: 'demo-counter' });
+    await receipt.waitFor();
+    const draftId = await page.evaluate(async () => {
+      const { state, apiFetch } = await import('/modules/state.js');
+      const request = state.messages.find(m => m.role === 'user');
+      const body = { text: request.content, sessionId: state.sessionId, clientRequestId: request.meta.pluginRequest };
+      const post = payload => apiFetch('/api/message', { method: 'POST', body: JSON.stringify(payload) });
+      await post({ ...body, pluginCreation: { version: 1 } });
+      const conflict = await post(body).then(() => false, () => true);
+      if (!conflict) throw Error('Creation retry admitted as a normal message');
+      return state.messages.find(m => m.meta?.pluginDraft)?.meta.pluginDraft.id;
+    });
+    assert.ok(draftId);
+    assert.equal(await receipt.count(), 1);
+    await receipt.getByText('查看与下载').click();
+    const dialog = page.locator('#plugin-project');
+    await dialog.getByText('合成校验通过 · 未安装').waitFor();
+    const file = page.waitForEvent('download');
+    await dialog.locator('[data-download]').click();
+    const download = await file;
+    assert.equal(download.suggestedFilename(), 'demo-counter.zip');
+    const zip = await readFile(await download.path());
+    assert.equal(zip.readUInt32LE(0), 0x04034b50);
+    for (const entry of ['package.json', 'plugin.json', 'index.mjs', 'fixtures.json', 'README.md']) assert.ok(zip.includes(entry));
+    await page.keyboard.press('Escape');
+    await receipt.getByText('继续修改').click();
+    await input.fill('改成 50');
+    await input.press('Enter');
+    await page.locator('.plugin-receipt').filter({ hasText: 'demo-edited' }).waitFor();
+    await page.locator('#plugin-chip-label').filter({ hasText: 'demo-edited' }).waitFor();
+    await input.fill('非法 API');
+    await input.press('Enter');
+    await page.locator('.plugin-receipt').filter({ hasText: '校验失败' }).waitFor();
+    assert.equal(await page.locator('.plugin-receipt button').count(), 4);
+    await page.locator('#plugin-manual').click();
+    await dialog.locator('textarea').fill('{"version":1,"name":"bad","cards":[{"key":"x","source":"shell.exec"}]}');
+    await dialog.locator('[data-check]').click();
+    await dialog.locator('[data-status]').filter({ hasText: '无效' }).waitFor();
+    assert.ok(await dialog.locator('[data-download]').isDisabled());
+    await dialog.locator('textarea').fill('{"version":1,"name":"manual","cards":[{"key":"state","source":"activity.state"}]}');
+    await dialog.locator('[data-check]').click();
+    await dialog.getByText('合成校验通过 · 未安装').waitFor();
+    assert.ok(await dialog.locator('[data-download]').isEnabled());
+    await page.setViewportSize({ width: 320, height: 720 });
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.keyboard.press('Escape');
+    // The picker sees local files, the project service receives only the selected declaration.
+    const sampleDir = dir('private-fixture');
+    await writeFile(join(sampleDir, 'package.json'), JSON.stringify({
+      name: 'private-fixture', dsh: { bundle: {} }, main: 'index.js', scripts: { postinstall: 'PRIVATE' },
+    }));
+    await writeFile(join(sampleDir, 'index.js'), 'throw Error("PRIVATE"); // approval/asked');
+    const requests = [];
+    page.on('request', req => {
+      if (req.url().includes('/api/plugins/project')) requests.push(req.postData());
+    });
+    await input.fill('保留输入');
+    await page.locator('#btn-plugins').click();
+    await page.locator('#btn-migrate-dsh').click();
+    const panel = page.locator('#dsh-migration');
+    await panel.locator('#dsh-folder').setInputFiles(sampleDir);
+    const open = panel.locator('[data-project-open]');
+    const history = panel.locator('input[value="storage.previous"]');
+    await open.waitFor();
+    assert.equal(requests.length, 0);
+    assert.equal(await history.isChecked(), false);
+    await open.click();
+    await dialog.locator('[data-card=current]').waitFor();
+    assert.equal(await dialog.locator('[data-card]').count(), 1);
+    assert.doesNotMatch(await dialog.textContent(), /storage\.(set|get)/);
+    await page.keyboard.press('Escape');
+    await history.check();
+    await panel.locator('[data-storage]').waitFor();
+    await open.click();
+    await dialog.locator('[data-card=previous]').waitFor();
+    assert.deepEqual(await dialog.locator('[data-card] strong').allTextContents(), ['已完成', '等你回应']);
+    await dialog.locator('select').selectOption('0');
+    assert.deepEqual(await dialog.locator('[data-card] strong').allTextContents(), ['等你回应', '—']);
+    assert.match(await dialog.textContent(), /storage\.get.*storage\.set/);
+    const migrated = page.waitForEvent('download');
+    await dialog.locator('[data-download]').click();
+    const migratedZip = await readFile(await (await migrated).path());
+    assert.ok(migratedZip.includes('fixtures.json'));
+    assert.equal(requests.length, 3);
+    assert.doesNotMatch(requests.join(''), /PRIVATE|private-fixture|postinstall|index\.js|approval\/asked/);
+    const definition = JSON.parse(requests[1]).definition;
+    assert.deepEqual(definition.cards.map(c => c.source), ['activity.state', 'storage.previous']);
+    assert.deepEqual(JSON.parse(requests[2]), { definition, download: true });
+    await dialog.locator('details').last().locator('summary').click();
+    await dialog.locator('textarea').fill('{}');
+    assert.ok(await dialog.locator('[data-download]').isDisabled());
+    assert.equal(await dialog.locator('[data-card]').count(), 0);
+    await page.keyboard.press('Escape');
+    assert.equal(await history.isChecked(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await input.inputValue(), '保留输入');
+    console.log('PASS 只读空工作区目录迁移、最小授权、卡片预览、ZIP、隐私和草稿保护');
+    await input.fill('留在原讨论室');
+    await page.locator('#btn-new-session').click();
+    await page.locator('#btn-confirm-new-session').click();
+    await page.locator('#plugin-chip').waitFor({ state: 'hidden' });
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await page.evaluate(async id => {
+      const { apiFetch } = await import('/modules/state.js');
+      return apiFetch('/api/plugins/project', { method: 'POST', body: JSON.stringify({ draftId: id }) })
+        .then(() => false, () => true);
+    }, draftId), true);
+    // The first user message persists normal session history in .stormic.
+    const after = await readdir(cwd);
+    assert.deepEqual(after.filter(name => name !== '.stormic'), before.filter(name => name !== '.stormic'));
+    assert.deepEqual((await readdir(cwd, { recursive: true })).filter(name =>
+      /(?:^|[\\/])(?:node_modules|index\.mjs|fixtures\.json|plugin\.json|package\.json|README\.md|.*\.zip)$/.test(name)), []);
+    console.log('PASS 空工作区插件创建、校验回执、ZIP 下载、绑定修改、非法声明与切室');
+  });
+});
 
 await withFixture('room', async ({ dir, shotsDir, gates, release, waitForSignal }) => {
   const manual = process.argv.includes('--serve');
@@ -207,6 +341,88 @@ await withFixture('room', async ({ dir, shotsDir, gates, release, waitForSignal 
     await page.locator('#lineage-map-modal .lineage-node').first().waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await draftInput.inputValue(), '保留普通草稿');
+    const migration = page.locator('#dsh-migration');
+    const plugins = page.locator('#plugins-dialog');
+    assert.equal((await page.locator('#btn-plugins').innerText()).trim(), '');
+    assert.equal(await page.locator('#btn-plugins').getAttribute('aria-label'), '插件');
+    await page.click('#btn-plugins');
+    await plugins.locator('#plugins-home').waitFor();
+    assert.equal(await plugins.locator('#plugins-mode').isVisible(),
+      await page.evaluate(async () => (await import('/modules/state.js')).state.comparisonPlugins));
+    await plugins.locator('#btn-migrate-dsh').click();
+    assert.equal(await migration.locator('[data-insert]').isDisabled(), true);
+    await page.keyboard.press('Escape');
+    await page.locator('#btn-plugins:focus').waitFor();
+    assert.equal(await draftInput.inputValue(), '保留普通草稿');
+    await page.click('#btn-cmd-trigger');
+    await page.fill('#command-search', '迁移');
+    await page.press('#command-search', 'Enter');
+    await plugins.locator('#btn-migrate-dsh').click();
+    assert.equal(await migration.locator('[data-insert]').isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await draftInput.inputValue(), '保留普通草稿');
+    await draftInput.fill('/dsh');
+    await draftInput.press('Enter');
+    assert.doesNotMatch(await migration.innerText(), /未选择任何文件/);
+    assert.equal(await migration.locator('[data-empty]').isVisible(), true);
+    assert.equal(await migration.locator('[data-selected]').isVisible(), false);
+    assert.equal(await migration.locator('[data-preview]').evaluate(n => n.open), false);
+    const manifest = migration.locator('#dsh-manifest');
+    await manifest.setInputFiles({ name: 'package.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ name: 'fixture-dsh', dsh: { client: { platform: 'web' } } })) });
+    await migration.getByText(/fixture-dsh/).waitFor();
+    assert.equal(await migration.locator('[data-empty]').isVisible(), false);
+    assert.equal(await migration.locator('[data-selected]').isVisible(), true);
+    assert.equal(await migration.locator('[data-pick-sources]').isDisabled(), false);
+    await migration.locator('#dsh-sources').setInputFiles({ name: 'entry.js', mimeType: 'text/javascript',
+      buffer: Buffer.from('throw Error("DO_NOT_EXECUTE"); usage.totalTokens') });
+    await migration.locator('[data-save]').waitFor();
+    assert.match(await migration.locator('[data-sources-list]').innerText(), /entry\.js/);
+    assert.doesNotMatch(await migration.locator('pre').textContent(), /DO_NOT_EXECUTE/);
+    await migration.locator('[data-sources-list] .dsh-chip-remove').click();
+    assert.equal(await migration.locator('[data-sources-list] .dsh-chip').count(), 0);
+    await migration.locator('#dsh-sources').setInputFiles({ name: 'entry.js', mimeType: 'text/javascript',
+      buffer: Buffer.from('throw Error("DO_NOT_EXECUTE"); usage.totalTokens') });
+    await migration.locator('[data-save]').waitFor();
+    await plugins.locator('#plugins-back').click();
+    await plugins.locator('#btn-migrate-dsh:focus').waitFor();
+    await plugins.locator('#btn-migrate-dsh').click();
+    assert.equal(await manifest.evaluate(node => node.files.length), 1);
+    await migration.locator('[data-insert]').click();
+    assert.match(await draftInput.inputValue(), /fixture-dsh/);
+    assert.doesNotMatch(await draftInput.inputValue(), /DO_NOT_EXECUTE/);
+    await draftInput.fill('/plugins');
+    await draftInput.press('Enter');
+    await plugins.locator('#btn-migrate-dsh').click();
+    assert.equal(await manifest.evaluate(node => node.files.length), 0);
+    // Simulate dropping a folder's file list (including node_modules noise) onto the dropzone
+    await migration.locator('[data-empty][data-drop="all"]').evaluate(zone => {
+      const makeFile = (rel, content, type = 'text/plain') => {
+        const f = new File([content], rel.split('/').pop(), { type });
+        Object.defineProperty(f, 'webkitRelativePath', { value: rel });
+        return f;
+      };
+      const dt = new DataTransfer();
+      dt.items.add(makeFile('demo-plugin/package.json', JSON.stringify({ name: 'folder-dsh', main: './src/index.js', dsh: { bundle: {} } }), 'application/json'));
+      dt.items.add(makeFile('demo-plugin/cordis.patch.yml', '- id: demo\n'));
+      dt.items.add(makeFile('demo-plugin/src/index.js', 'usage.inputTokens'));
+      dt.items.add(makeFile('demo-plugin/node_modules/bad/index.js', 'usage.thinkingTokens'));
+      dt.items.add(makeFile('demo-plugin/pnpm-lock.yaml', 'lockfileVersion: 9'));
+      zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    });
+    await migration.getByText(/folder-dsh/).waitFor();
+    await migration.locator('[data-save]').waitFor();
+    const chipText = await migration.locator('[data-sources-list]').innerText();
+    assert.match(chipText, /cordis\.patch\.yml/);
+    assert.match(chipText, /src\/index\.js/);
+    assert.doesNotMatch(chipText, /node_modules|pnpm-lock/);
+    await migration.locator('[data-project-open]').click();
+    const project = page.locator('#plugin-project');
+    await project.locator('[data-card=input-tokens]').waitFor();
+    assert.match(await project.locator('[data-card]').innerText(), /reported · cache/);
+    await page.keyboard.press('Escape');
+    await plugins.locator('#plugins-close').click();
+    console.log('PASS 左上角插件入口、DSH 迁移、返回与关闭、草稿保护和提示词填入');
     await draftInput.fill('/sum');
     await draftInput.press('Tab');
     assert.equal(await draftInput.inputValue(), '/sum');

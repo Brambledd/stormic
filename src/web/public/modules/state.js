@@ -21,6 +21,7 @@ export const COMMAND_ITEMS = [
   { id: 'handoff', cmd: '/handoff', title: '单成员交接', desc: '/handoff @成员 本轮任务，成功后仅切换该成员的原生会话', group: '上下文' },
   { id: 'verify', cmd: '/verify', title: '运行验证', desc: '执行 typecheck/test 等白名单验证并锚定讨论证据', group: '工程' },
   { id: 'git', cmd: '/git', title: 'Git 审查与本地提交', desc: '查看仓库变更、本轮快照、引用差异并提交暂存区', group: '工程' },
+  { id: 'plugins', cmd: '/plugins', title: '插件', desc: '查看内置对比插件，迁移 DSH 插件', group: '工程' },
   { id: 'nodes', cmd: '/nodes', title: '智能体管理', desc: '添加智能体、编辑角色或测试连接', group: '成员与权限' },
   { id: 'preset', cmd: '/preset', title: '选择角色预设', desc: '架构评审 / 红蓝对抗 / 产品发散 / 均衡', group: '成员与权限' },
   { id: 'perm', cmd: '/perm', title: '切换执行权限档位', desc: '只读 / 编辑文件 / 全自动放行命令', group: '成员与权限' },

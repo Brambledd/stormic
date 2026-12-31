@@ -48,6 +48,9 @@ export function buildCodexInvocationArgs(
   if (tier === 'fast' || tier === 'default') {
     execOptions.push('-c', `service_tier="${tier}"`);
   }
+  const window = req.codexWindow;
+  if (window?.requestedTokens) execOptions.push('-c', `model_context_window=${window.requestedTokens}`);
+  if (window?.compactAtTokens) execOptions.push('-c', `model_auto_compact_token_limit=${window.compactAtTokens}`);
 
   if (req.inbox?.codexBypassHookTrust && options.capabilities?.supportsBypassHookTrust !== false) {
     execOptions.push('--dangerously-bypass-hook-trust');

@@ -1,4 +1,5 @@
 import { Context, type Fiber } from '@deepseek-ai/cordis';
+import type { PluginTask } from '../../src/core/plugin-task.ts';
 import { defaultProvider, present, type Counts, type Middleware, type Provider, type View } from './comparison.ts';
 
 export { Context };
@@ -73,11 +74,11 @@ class Scope {
     return this.ctx.get(key) ?? (this.mask.includes(key) ? undefined : this.ancestor?.resolve(key));
   }
 
-  async present(counts: Counts, request?: AbortSignal) {
+  async present(counts: Counts, request: { signal?: AbortSignal, task?: PluginTask } = {}) {
     const base: Provider | undefined = this.ctx.get('comparisonBase');
     const badge = this.resolve('comparisonBadge');
-    const signal = request ? AbortSignal.any([this.signal, request]) : this.signal;
-    const options = { scope: this.path, signal };
+    const signal = request.signal ? AbortSignal.any([this.signal, request.signal]) : this.signal;
+    const options = { scope: this.path, signal, task: request.task };
     if (!base) {
       const { view, trace } = await present(counts, defaultProvider, [], options);
       return { view, trace: { ...trace, reason: trace.reason ?? 'missing-provider' } };
@@ -94,7 +95,7 @@ export function createPreview(publish: (view: View) => void) {
     active?.abort();
     const request = new AbortController();
     active = request;
-    const { view, trace } = await room.present(counts, request.signal);
+    const { view, trace } = await room.present(counts, request);
     if (!request.signal.aborted && !room.signal.aborted) publish(view);
     return trace;
   };

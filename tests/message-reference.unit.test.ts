@@ -7,7 +7,7 @@ const origin = { workspaceId: 'ws-other', sessionId: 'source', messageId: 'share
 const mail = {} as RoomMessenger;
 function room(content: string, status = 'completed', role = 'agent') {
   return {
-    getConfig: () => ({ contextBudgetChars: 1000 }),
+    contextBudgetChars: 1000,
     getMessages: () => [{ id: origin.messageId, role, seq: 7, senderName: '甲', senderId: 'a',
       content, meta: { status } }],
   } as unknown as BrainstormRoom;

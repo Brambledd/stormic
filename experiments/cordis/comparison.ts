@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { PluginTaskError, type PluginTask } from '../../src/core/plugin-task.ts';
 
 export type Counts = { readonly consensus: number, readonly divergences: number };
 export type View = { order: readonly (keyof Counts)[], badge?: number };
@@ -8,8 +9,8 @@ export type Provider = {
 export type Middleware = {
   id: string, version: string, run: (counts: Counts, next: () => Promise<View>, signal: AbortSignal) => Promise<View>,
 };
-type Options = { scope: string, signal?: AbortSignal, timeoutMs?: number };
-type Failure = 'duplicate-next' | 'invalid-view' | 'plugin-error';
+type Options = { scope: string, signal?: AbortSignal, timeoutMs?: number, task?: PluginTask };
+type Failure = 'duplicate-next' | 'invalid-view' | 'plugin-error' | 'limit';
 type Interruption = 'timeout' | 'aborted';
 type Trace = {
   scope: string, id: string, steps: string[], elapsedMs: number, reason?: Failure | Interruption, failedStep?: string,
@@ -42,7 +43,8 @@ function validate(view: View, counts: Counts): View | undefined {
 
 export async function present(counts: Counts, provider: Provider, middleware: readonly Middleware[], options: Options) {
   const started = performance.now();
-  const { scope, signal, timeoutMs = 1000 } = options;
+  const { scope, task, timeoutMs = 1000 } = options;
+  const signal = task && options.signal ? AbortSignal.any([task.signal, options.signal]) : task?.signal ?? options.signal;
   const input = Object.freeze({ consensus: counts.consensus, divergences: counts.divergences });
   if (!blocks.every(key => Number.isSafeInteger(input[key]) && input[key] >= 0)) throw new TypeError('invalid counts');
   const trace: Trace = { scope, id: randomUUID(), steps: [], elapsedMs: 0 };
@@ -57,8 +59,7 @@ export async function present(counts: Counts, provider: Provider, middleware: re
     if (closed || trace.reason) return plain(input);
     const step = chain[index];
     const name = step?.name ?? id + '@' + version;
-    trace.steps.push(name);
-    function fail(reason: Failure) {
+    function fail(reason: Failure | Interruption) {
       if (!closed && !trace.reason) {
         trace.reason = reason;
         trace.failedStep = name;
@@ -74,10 +75,16 @@ export async function present(counts: Counts, provider: Provider, middleware: re
     };
     active++;
     try {
+      task?.enter();
+      trace.steps.push(name);
       const output = await (step ? step.run(input, next, controller.signal) : render(input, controller.signal));
+      task?.check();
       if (closed || trace.reason) return plain(input);
       return validate(output, input) ?? fail('invalid-view');
-    } catch {
+    } catch (error) {
+      if (error instanceof PluginTaskError) {
+        return fail(error.code === 'limit' ? 'limit' : error.code === 'deadline' ? 'timeout' : 'aborted');
+      }
       return fail('plugin-error');
     } finally {
       active--;
@@ -92,7 +99,7 @@ export async function present(counts: Counts, provider: Provider, middleware: re
       resolve(plain(input));
     };
   });
-  const abort = () => stop('aborted');
+  const abort = () => stop(signal?.reason?.name === 'TimeoutError' ? 'timeout' : 'aborted');
   if (signal?.aborted) abort();
   else signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => stop('timeout'), timeoutMs);

@@ -9,6 +9,15 @@ export function comparisonMode() {
   if (state.comparisonPlugins) return modes.get(scopeKey()) ?? 'off';
 }
 
+// A tab-local default for subsequent comparisons. Already rendered panels own their view.
+export function setComparisonMode(choice) {
+  const key = scopeKey();
+  if (!key || !state.comparisonPlugins || !Object.hasOwn(viewLabels, choice)) return false;
+  if (choice === 'off') modes.delete(key);
+  else modes.set(key, choice);
+  return true;
+}
+
 // {} keeps the original, null also asks the panel to explain the fallback.
 function checkedView(mode, data, counts) {
   if (mode === 'off') return {};
@@ -34,9 +43,8 @@ export function watchComparisonView(mode, response, valid, render) {
   let latest = 0;
   render(checkedView(mode, response, counts));
   return async choice => {
-    if (!valid() || !state.comparisonPlugins || !Object.hasOwn(viewLabels, choice)) return;
+    if (!valid() || !setComparisonMode(choice)) return;
     const request = ++latest;
-    modes.set(scopeKey(), choice);
     if (choice === 'off') return render({});
     let data;
     try {

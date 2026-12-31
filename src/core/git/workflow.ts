@@ -217,6 +217,12 @@ const MAX_TOKENS = 500;
 const MAX_PLANS = 100;
 const MAX_OPERATIONS = 500;
 
+function stageArgs(action: 'stage' | 'unstage', paths: readonly string[], untracked: boolean): string[] {
+  if (action === 'unstage') return ['--literal-pathspecs', 'restore', '--staged', '--', ...paths];
+  // A deleted file may now be a directory. Even a literal pathspec would add its new children with -A.
+  return ['--literal-pathspecs', 'add', untracked ? '-A' : '-u', '--', ...paths];
+}
+
 function digestParams(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
@@ -732,10 +738,7 @@ export class GitService {
       }
 
       const targetPaths = entry.oldPath ? [entry.oldPath, entry.path] : [entry.path];
-      const gitArgs =
-        params.action === 'stage'
-          ? ['--literal-pathspecs', 'add', ...(entry.kind === 'deleted' || entry.oldPath ? ['-A'] : []), '--', ...targetPaths]
-          : ['--literal-pathspecs', 'restore', '--staged', '--', ...targetPaths];
+      const gitArgs = stageArgs(params.action, targetPaths, entry.kind === 'untracked');
 
       const execRes = await this.driver.run({
         cwd: fresh.repoRoot,
@@ -916,18 +919,18 @@ export class GitService {
         }
       }
 
-      const pathSet = new Set<string>();
+      const trackedPaths = new Set<string>();
+      const untrackedPaths = new Set<string>();
       for (const entry of eligible) {
+        const pathSet = entry.kind === 'untracked' ? untrackedPaths : trackedPaths;
         if (entry.oldPath) pathSet.add(entry.oldPath);
         pathSet.add(entry.path);
       }
-      const chunks = this.chunkPaths([...pathSet]);
-
-      for (const chunk of chunks) {
-        const gitArgs =
-          params.action === 'stage'
-            ? ['--literal-pathspecs', 'add', '-A', '--', ...chunk]
-            : ['--literal-pathspecs', 'restore', '--staged', '--', ...chunk];
+      const commands = [
+        ...this.chunkPaths([...trackedPaths]).map(paths => stageArgs(params.action, paths, false)),
+        ...this.chunkPaths([...untrackedPaths]).map(paths => stageArgs(params.action, paths, true)),
+      ];
+      for (const gitArgs of commands) {
         const execRes = await this.driver.run({
           cwd: fresh.repoRoot,
           args: gitArgs,

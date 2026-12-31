@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="/lineage-map.css" />
     <link rel="stylesheet" href="/analytics.css" />
     <link rel="stylesheet" href="/settings.css" />
+    <link rel="stylesheet" href="/plugins.css" />
   </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -25,6 +26,10 @@
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
       <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
       <symbol id="i-panel" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></symbol>
+      <symbol id="i-plugins" viewBox="0 0 24 24"><path d="M4 5h5V4a2.5 2.5 0 0 1 5 0v1h4a1 1 0 0 1 1 1v4h1a2.5 2.5 0 0 1 0 5h-1v5a1 1 0 0 1-1 1h-5v-1a2.5 2.5 0 0 0-5 0v1H4a1 1 0 0 1-1-1v-5h1a2.5 2.5 0 0 0 0-5H3V6a1 1 0 0 1 1-1Z"/></symbol>
+      <symbol id="i-migrate" viewBox="0 0 24 24"><path d="M3 8h16l-4-4m6 12H5l4 4"/></symbol>
+      <symbol id="i-priority" viewBox="0 0 24 24"><path d="M7 20V4m-4 4 4-4 4 4m3-2h7m-7 6h5m-5 6h3"/></symbol>
+      <symbol id="i-count" viewBox="0 0 24 24"><path d="M5 9h16M3 15h16M10 4 6 20M18 4l-4 16"/></symbol>
       <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></symbol>
       <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
@@ -94,8 +99,8 @@
               <label class="settings-switch-row">
                 <input type="checkbox" name="contextPolicy.autoCompact" data-context-policy="autoCompact" checked>
                 <span>
-                  <strong>自动后台压缩历史</strong>
-                  <small>空闲时自动生成里程碑摘要，保留健康成员线程，发消息立即让位</small>
+                  <strong>80% 自动压缩</strong>
+                  <small>Codex 在回合中压缩上下文，讨论室历史在空闲时整理</small>
                 </span>
               </label>
               <label class="settings-switch-row">
@@ -118,6 +123,57 @@
       </div>
     </dialog>
     <dialog id="analytics-dialog" aria-labelledby="analytics-title"></dialog>
+    <dialog id="plugins-dialog" aria-labelledby="plugins-title">
+      <header class="plugins-header">
+        <button id="plugins-back" type="button" class="icon-btn" hidden aria-label="返回插件列表">
+          <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <h2 id="plugins-title">插件</h2>
+        <h2 id="dsh-migration-title" hidden>迁移 DSH 插件</h2>
+        <button id="plugins-close" type="button" class="icon-btn" aria-label="关闭窗口"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </header>
+      <div id="plugins-home">
+        <button id="btn-create-plugin" type="button">
+          <span class="plugin-icon"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></span>
+          <strong>创建插件</strong>
+          <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <button id="btn-migrate-dsh" type="button" aria-labelledby="migrate-dsh-label" aria-describedby="migrate-dsh-hint">
+          <span class="plugin-icon"><svg class="icon" aria-hidden="true"><use href="#i-migrate"/></svg></span>
+          <span>
+            <strong id="migrate-dsh-label">迁移 DSH 插件</strong>
+            <span id="migrate-dsh-hint">在本机分析插件文件，生成迁移提示词和只读卡片草案。</span>
+          </span>
+          <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <section aria-labelledby="comparison-plugins-title">
+          <div class="plugins-group">
+            <h3 id="comparison-plugins-title">内置对比插件</h3>
+            <span class="plugins-count">2</span>
+            <label id="plugins-mode-field" hidden>
+              <span>新对比视图</span>
+              <select id="plugins-mode" aria-describedby="plugins-scope"></select>
+            </label>
+          </div>
+          <p id="plugins-scope"></p>
+          <div class="plugins-grid">
+            <article>
+              <span class="plugin-icon"><svg class="icon" aria-hidden="true"><use href="#i-priority"/></svg></span>
+              <h4>分歧优先</h4>
+              <span class="plugin-status" data-mode="a"></span>
+              <p>先列出成员间的分歧，再展示共同点。</p>
+            </article>
+            <article>
+              <span class="plugin-icon"><svg class="icon" aria-hidden="true"><use href="#i-count"/></svg></span>
+              <h4>分歧计数</h4>
+              <span class="plugin-status" data-mode="b"></span>
+              <p>在对比结果顶部显示分歧总数。</p>
+            </article>
+          </div>
+        </section>
+        <footer><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>第三方插件安装和执行暂未开放。</footer>
+      </div>
+    </dialog>
     <div class="chassis">
       <!-- ── Topbar ──────────────────────────────────────────── -->
       <header class="topbar">
@@ -136,6 +192,9 @@
               <ellipse cx="16" cy="10" rx="4.5" ry="8.5" transform="rotate(324 16 16)"/>
             </svg>
             <span class="brand-name">Stormic</span>
+            <button id="btn-plugins" class="icon-btn plugin-launch" type="button" title="插件" aria-label="插件" aria-haspopup="dialog" aria-controls="plugins-dialog">
+              <svg class="icon" aria-hidden="true"><use href="#i-plugins"/></svg>
+            </button>
             <button id="btn-toggle-left" class="icon-btn active" title="折叠/展开会话列表"><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
           </div>
           <button id="btn-session-title" class="topbar-title" title="点击重命名当前会话">
@@ -178,8 +237,8 @@
             <span class="git-branch-name" id="git-branch-name">Git</span>
             <span class="git-branch-count hidden" id="git-branch-count"></span>
           </button>
-          <button id="btn-toggle-right" class="icon-btn" title="讨论面板、结论与记忆、运行检查、文件" aria-label="讨论面板与文件" aria-controls="inspector-rail" aria-expanded="false">
-            <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>讨论面板</span>
+          <button id="btn-toggle-right" class="icon-btn" aria-label="讨论面板与文件" aria-controls="inspector-rail" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
           </button>
         </div>
       </header>
@@ -194,6 +253,9 @@
               <button id="btn-new-session" class="btn-new-session" type="button" aria-haspopup="dialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>新讨论室</span></button>
               <div class="new-session-popover hidden" id="new-session-popover" role="dialog" aria-label="新讨论室"></div>
             </div>
+            <button id="btn-plugins-rail" class="plugin-launch" type="button" aria-haspopup="dialog" aria-controls="plugins-dialog">
+              <svg class="icon" aria-hidden="true"><use href="#i-plugins"/></svg><span>插件</span>
+            </button>
             <label class="rail-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
               <input
                 id="session-search"
@@ -209,12 +271,11 @@
           </div>
           <div class="session-list" id="session-list"></div>
           <div class="rail-footer">
-            <button id="btn-settings" type="button" aria-haspopup="dialog" aria-controls="settings-dialog">
-              <svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg>设置
+            <button id="btn-settings" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog">
+              <svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg>
             </button>
-            <button id="btn-quotas" type="button" popovertarget="quota-panel">
+            <button id="btn-quotas" type="button" aria-label="订阅额度" popovertarget="quota-panel">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18a10 10 0 1 1 18 0M12 15l5-6"/><circle cx="12" cy="15" r="1.5"/></svg>
-              <span>订阅额度</span><strong></strong>
             </button>
           </div>
         </aside>
@@ -314,7 +375,7 @@
                   <h2 id="context-title">房间上下文</h2>
                   <div class="tray-sec-actions">
                     <button type="button" class="mini-link" id="tray-settings" aria-haspopup="dialog">自动化设置</button>
-                    <button type="button" class="icon-btn" data-close-popovers aria-label="关闭视野" title="关闭 (Esc)">
+                    <button type="button" class="icon-btn" data-close-popovers aria-label="关闭视野">
                       <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
                     </button>
                   </div>
@@ -331,10 +392,11 @@
                       <h3>讨论室历史</h3>
                       <div class="tray-sec-actions">
                         <button type="button" class="mini-link hidden" id="tray-cancel-maintenance">取消整理</button>
-                        <button type="button" class="tray-pill-btn" id="tray-compact">整理历史</button>
+                        <button type="button" class="tray-pill-btn" id="tray-compact">立即压缩</button>
                       </div>
                     </div>
                     <div id="tray-history-budget"></div>
+                    <div class="window-options" id="tray-history-options" role="group"></div>
                     <div class="tray-meta" id="tray-window-meta"></div>
                   </div>
                 </section>
@@ -419,6 +481,11 @@
 
               <button type="button" class="foot-btn" id="mail-suggest" hidden aria-haspopup="dialog"></button>
               <input hidden type="file" id="image-picker" multiple>
+              <div id="plugin-chip" hidden>
+                <span id="plugin-chip-label"></span>
+                <button type="button" id="plugin-manual" title="手动编辑插件定义">JSON</button>
+                <button type="button" id="plugin-leave" aria-label="退出插件创建">×</button>
+              </div>
               <div id="draft-images" class="image-strip" aria-label="待发送附件" aria-live="polite"></div>
               <div class="composer-line">
                 <textarea
@@ -453,8 +520,8 @@
                   <button type="button" id="btn-perm-trigger" class="foot-btn" title="切换执行权限档位">
                     <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span id="perm-trigger-label"> 只读</span>
                   </button>
-                  <button type="button" id="btn-brief-trigger" class="foot-btn" aria-haspopup="dialog" aria-controls="brief-popover" aria-expanded="false" title="查看与管理 AI 本轮视野（讨论背景、项目记忆、上下文窗口与成员线程）">
-                    <span class="context-ring" aria-hidden="true"></span><span id="brief-trigger-label">视野</span><span class="tray-dot hidden" id="brief-trigger-dot"></span>
+                  <button type="button" id="btn-brief-trigger" class="foot-btn" aria-haspopup="dialog" aria-controls="brief-popover" aria-expanded="false" aria-label="房间上下文">
+                    <span class="context-ring" aria-hidden="true"></span><span id="brief-trigger-label"></span><span class="tray-dot hidden" id="brief-trigger-dot"></span>
                   </button>
                 </div>
 

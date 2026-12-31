@@ -1,4 +1,5 @@
 import { comparisonPrompt, parseComparison } from './reply-comparison.js';
+import { draftFrom, generatePlugin, type PluginCreation } from './plugin-generation.js';
 import type { ReplyComparison } from './types.js';
 import { attachScreenshots, evidenceSummary } from './verification-evidence.js';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -9,6 +10,7 @@ import { TurnTiming } from './turn-timing.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { CodexAdapter } from '../adapters/codex.js';
+import { codexWindowPlan, MIN_CODEX_WINDOW } from '../adapters/codex-window.js';
 import { CheckpointManager, type RollbackResult, type TurnDiffReport, type TurnDiffResult, type WorkspaceSnapshot } from './checkpoint.js';
 import { assembleTurnPrompts, ContextCapacityError, truncateHeadTail, type PromptScenario, type StaticDeliveryDecision } from './context.js';
 import { RoomTimeline, afterSeq, fixedSnapshot, type RoomSnapshot } from './timeline.js';
@@ -23,7 +25,7 @@ import {
 import { assembleWithinWindow, currentWindow } from './context-capacity.js';
 import { canAutoRecall, canRecall, parseRecallReply, recallableMessage, recallVersion, userRecall, visibleRecallReply } from './context-coverage.js';
 import { alignCompactionPack, batchLayout, exclusionReason, fitCompactionText, isSummary, planBatches, planCompaction, selectCompactionWindow, verifiedHistory } from './compaction.js';
-import { computeRoomContextHealth, HANDOFF_AUTO_THRESHOLD } from './context-health.js';
+import { AUTO_COMPACT_THRESHOLD, computeRoomContextHealth, HANDOFF_AUTO_THRESHOLD } from './context-health.js';
 import { buildHandoffBrief } from './handoff-brief.js';
 import { callLimit, compileWorkflow, WorkflowError, type SavedWorkflow } from './workflow.js';
 import type { WorkflowProgress } from './workflow-runner.js';
@@ -157,6 +159,7 @@ interface WaveBudget {
 }
 
 interface WaveContext {
+  readonly pluginCreation?: PluginCreation;
   roundtableSessions?: Map<string, AgentSessionSlot>;
   readonly deletedAgentIds: Set<string>;
   readonly waveId: string;
@@ -832,6 +835,7 @@ export class BrainstormRoom {
    */
   private getPendingWork(): Array<{ readonly agent: AgentConfig; readonly retryOf?: string }> {
     const lastUser = this.lastUserMessage();
+    if (lastUser?.phase === 'plugin:create') return [];
     if (!lastUser || lastUser.phase === 'roundtable:topic' || lastUser.phase === 'vote:call' || lastUser.phase === 'workflow:call') return [];
 
     const latest = new Map<string, TurnRecord>();
@@ -1034,6 +1038,50 @@ export class BrainstormRoom {
 
   getConfig(): BrainstormConfig {
     return this.config;
+  }
+
+  get contextBudgetChars(): number {
+    return this.meta.historyBudgetChars ?? this.config.contextBudgetChars;
+  }
+
+  private codexWindowFor(agent: AgentConfig, sample?: WindowSample) {
+    const enabled = this.config.contextPolicy?.autoCompact ?? DEFAULT_CONTEXT_POLICY.autoCompact;
+    return codexWindowPlan(agent, this.meta.codexWindows?.[agent.id], sample,
+      enabled ? AUTO_COMPACT_THRESHOLD : undefined);
+  }
+
+  /** A null member selects the shared history budget. A null size restores automatic selection. */
+  setContextWindow(agentId: string | null, size: number | null): void {
+    if (this.isBusy || this.maintenanceWave) throw new TaskNotAcceptedError('请在讨论室空闲时调整窗口。');
+    let patch: Pick<SessionMeta, 'historyBudgetChars' | 'codexWindows'>;
+    if (agentId === null) {
+      if (size !== null && (!Number.isSafeInteger(size) || size < 8_000 || size > 256_000)) {
+        throw new RangeError('历史窗口须为 8,000 至 256,000 个字符。');
+      }
+      patch = { historyBudgetChars: size ?? undefined };
+    } else {
+      const agent = this.getEnabledAgents().find(a => a.id === agentId && a.adapter === 'codex');
+      if (!agent?.model) throw new RangeError('该成员无法调整上下文窗口。');
+      const { maxTokens } = this.codexWindowFor(agent);
+      const windows = { ...this.meta.codexWindows };
+      if (size === null) delete windows[agentId];
+      else {
+        if (!maxTokens || !Number.isSafeInteger(size) || size < MIN_CODEX_WINDOW || size > maxTokens) {
+          throw new RangeError('超出当前模型可配置的上下文窗口范围。');
+        }
+        windows[agentId] = { model: agent.model, tokens: size };
+      }
+      patch = { codexWindows: Object.keys(windows).length ? windows : undefined };
+    }
+    this.ensurePersisted();
+    this.store?.appendMeta({ ...this.meta, ...patch, updatedAt: Date.now() });
+    Object.assign(this.meta, patch);
+    if (agentId === null) {
+      this.autoCompactFailures = 0;
+      this.autoCompactPausedReason = undefined;
+      this.scheduleAutoCompaction();
+    }
+    this.emitContextHealth();
   }
 
   getPinnedBrief(): string {
@@ -1655,7 +1703,9 @@ export class BrainstormRoom {
       agents,
       agentStates: this.agentStates,
       activeCompaction: this.currentCompaction(),
-      budgetChars: this.config.contextBudgetChars,
+      budgetChars: this.contextBudgetChars,
+      historyBudgetOverride: this.meta.historyBudgetChars,
+      codexWindowFor: (agent, measured) => this.codexWindowFor(agent, measured),
       permissionMode: this.config.permissionMode,
       pinnedBrief: this.meta.pinnedBrief,
       contextPolicy: this.config.contextPolicy,
@@ -2957,6 +3007,29 @@ export class BrainstormRoom {
         return finish('failed', { error: err, message: saved });
       }
 
+      // Keep the normal turn journal, budgets, cancellation and UI events. Do not open
+      // native sessions, assemble room history, attach hooks or grant an execution lease.
+      if (waveContext?.pluginCreation) {
+        this.emit(startEvent);
+        const request = waveContext.pluginCreation;
+        const parent = opts.parentMessageSeq ? this.messages.find(m => m.seq === opts.parentMessageSeq) : undefined;
+        const result = await generatePlugin(adapter, agent, request, parent, this.sessionId, turnSignal, this.config.turnTimeoutMs);
+        waveContext.budget.tokensUsed += getTokenUsageTotal(result.usage);
+        if (turnSignal.aborted || signal.aborted || this.lifecycle !== 'active' || waveContext.deletedAgentIds.has(agent.id))
+          return finish('canceled');
+        const status = result.error ? 'failed' : 'completed';
+        const message = this.addMessage({
+          role: 'agent', senderId: agent.id, senderName: agent.name, phase: 'plugin:create', content: result.content,
+          meta: {
+            ...this.buildTurnMeta({ agent, durationMs: Date.now() - startedAt, timing: timing.snapshot(Date.now()),
+              status, usage: result.usage, error: result.error, thinkingBuf: '', processSteps: [], toolsUsed: [],
+              configuredPermissionMode, effectivePermissionMode, hasWriteLease, writeScope }),
+            ...result.metadata, pluginRoom: this.sessionId, pluginRequest: request.requestId, turnId: turn.id,
+          },
+        });
+        return finish(status, { message, error: result.error });
+      }
+
       const persistedRoot: AgentRuntimeState = isolated || roundtable ? { lastSeenSeq: 0 } : this.getAgentState(agent.id);
       let runtimeState: AgentSessionSlot =
         roundtable ? { ...(roundtable.get(agent.id) ?? { lastSeenSeq: 0 }) } :
@@ -3229,7 +3302,7 @@ export class BrainstormRoom {
                 handoffSource: source,
                 agentId: agent.id,
                 goalSnapshot: this.goalSnapshot,
-                maxChars: Math.min(1600, Math.floor(this.config.contextBudgetChars / 5)),
+                maxChars: Math.min(1600, Math.floor(this.contextBudgetChars / 5)),
               })
             : undefined;
           const assemble = (recall: readonly number[]) => assembleWithinWindow({
@@ -3268,7 +3341,7 @@ export class BrainstormRoom {
               : taskInstruction,
             directMessageFrom,
             pingPongWarning,
-            budgetChars: this.config.contextBudgetChars,
+            budgetChars: this.contextBudgetChars,
             remainingHops: Math.max(0, this.config.maxAutoHops - hop),
             livePeerTurns,
             writeLeaseHolderName,
@@ -3387,9 +3460,12 @@ export class BrainstormRoom {
           }
           timing.beginAttempt(Date.now());
           attemptSummary.memoryStatus = 'invoked';
+          const codexWindow = agent.adapter === 'codex' && !isolated
+            ? this.codexWindowFor(agent, currentWindow(runtimeState.windowSample)) : undefined;
           for await (const event of adapter.invoke({
             onSpawn: () => timing.spawned(Date.now()),
             agent,
+            ...(codexWindow ? { codexWindow } : {}),
             prompt: finalPrompt,
             ...(images.length ? { images } : {}),
             ...(finalStructuredPrompt ? { structuredPrompt: finalStructuredPrompt } : {}),
@@ -3496,6 +3572,9 @@ export class BrainstormRoom {
               nativeCompacted ||= event.contextCompacted === true;
               observedWindow = event.windowSample && event.windowSample.sampledAt >= attemptStartedAt
                 ? currentWindow(event.windowSample) : undefined;
+              if (observedWindow && codexWindow?.requestedTokens) {
+                observedWindow = { ...observedWindow, requestedWindowTokens: codexWindow.requestedTokens };
+              }
               if (event.usage) attemptUsage = event.usage;
               if (event.stderr) diagStderr = event.stderr;
               if (event.exitCode !== undefined) diagExitCode = event.exitCode;
@@ -4011,7 +4090,7 @@ export class BrainstormRoom {
     const maxHops = asideOptions ? Math.min(this.config.maxAutoHops, asideOptions.maxHops) : this.config.maxAutoHops;
 
     const allowGoalProposal =
-      !asideOptions && this.canProposeGoalInFreePass(this.getLastUserMessageText());
+      !wave.pluginCreation && !asideOptions && this.canProposeGoalInFreePass(this.getLastUserMessageText());
 
     while (currentBatch.length > 0 && !wave.signal.aborted && !wave.budget.trippedReason) {
       // Writable free-pass siblings cooperate in sequence. Parallel peers (read-only or aside) share a snapshot.
@@ -4040,6 +4119,7 @@ export class BrainstormRoom {
                 directMessageFrom: item.fromName,
                 pingPongWarning: item.warning,
                 taskInstruction: item.taskInstruction,
+                ...(wave.pluginCreation && { forceReadOnly: true, phase: 'plugin:create' }),
                 allowGoalProposal: allowGoalProposal && hop === 0 && !this.proposalCapturedWaves.has(wave.waveId),
                 visibleMessagesSnapshot: stepSnapshot,
                 ...(asideOptions
@@ -4059,7 +4139,7 @@ export class BrainstormRoom {
         ),
         wave.signal,
         wave.budget,
-        asideOptions ? { forceReadOnly: true } : undefined,
+        asideOptions || wave.pluginCreation ? { forceReadOnly: true } : undefined,
       );
 
       if (wave.signal.aborted || wave.budget.trippedReason) break;
@@ -4141,7 +4221,8 @@ export class BrainstormRoom {
           if (queuedTargetIds.has(targetId)) continue;
           const targetAgent = currentEnabled.find((a) => a.id === targetId);
           if (!targetAgent) continue;
-          if ((asideOptions || this.config.permissionMode === 'read-only') && !this.supportsReadOnly(targetAgent)) {
+          if ((wave.pluginCreation && !this.supportsPluginCreation(targetAgent)) ||
+              ((asideOptions || this.config.permissionMode === 'read-only') && !this.supportsReadOnly(targetAgent))) {
             this.emit({ type: 'notice', level: 'warn', text: targetAgent.name + ' 不支持只读隔离，已阻止传球。' });
             continue;
           }
@@ -4400,6 +4481,41 @@ export class BrainstormRoom {
       const turnId = this.busyTurnByAgent.get(a.id);
       return Boolean(turnId && this.activeTurns.get(turnId)?.isAside);
     });
+  }
+
+  private supportsPluginCreation(agent: AgentConfig) {
+    return agent.adapter !== 'custom-cli' && this.adapters.has(agent.adapter) && this.supportsReadOnly(agent);
+  }
+
+  pluginDefinition(id: string) {
+    for (const message of this.messages) {
+      const definition = draftFrom(message, this.sessionId, id);
+      if (definition) return definition;
+    }
+    throw new TaskNotAcceptedError('请在原讨论室选择已通过校验的插件草案。');
+  }
+
+  acceptPluginCreation(text: string, requestId: string, baseDraftId: string | undefined, activation: AbortSignal) {
+    this.assertAcceptsWork();
+    if (this.isBusy || activation.aborted || isGoalActive(this.goalSnapshot.activeGoal) || !this.executionAvailable)
+      throw new TaskNotAcceptedError('讨论室忙碌或已切换，未启动插件创建。');
+    if (!text.trim() || text.length > 8000) throw new TaskNotAcceptedError('插件需求需为 1–8000 字。');
+    const enabled = this.getEnabledAgents();
+    const { targets, missingNames } = this.resolveUserTargets(text, enabled);
+    if (!targets.length || missingNames.length) throw new TaskNotAcceptedError('请选择当前讨论室的成员。');
+    const unsupported = targets.find(a => !this.supportsPluginCreation(a));
+    if (unsupported) throw new TaskNotAcceptedError(unsupported.name + ' 不支持只读生成，请指定其他成员或手动编辑插件定义。');
+    const base = baseDraftId ? this.pluginDefinition(baseDraftId) : undefined;
+    const startedTargets = targets.map(a => a.id);
+    const completion = this.runWithWaveController(async wave => {
+      const request = this.addMessage({ role: 'user', senderId: 'user', senderName: 'You', phase: 'plugin:create',
+        content: text, targets: startedTargets, meta: { pluginRequest: requestId, baseDraftId } });
+      await this.runFreePassRelay(targets.map(target => ({ target, chain: [target.id] })), enabled, {
+        ...wave, replyToSeq: request.seq, signal: AbortSignal.any([wave.signal, activation]),
+        pluginCreation: { text, base, requestId },
+      });
+    });
+    return { startedTargets, inboxTargets: [] as string[], completion };
   }
 
   /** All capacity checks precede the first mutation, in the same JS tick. */
@@ -4892,7 +5008,7 @@ export class BrainstormRoom {
       const signal = AbortSignal.any([wave.signal, AbortSignal.timeout(60000)]);
       const scratch = await mkdtemp(join(tmpdir(), 'brainstormic-compare-'));
       try {
-        const prompt = comparisonPrompt(question, selected, Math.max(2000, this.config.contextBudgetChars ?? 24000));
+        const prompt = comparisonPrompt(question, selected, Math.max(2000, this.contextBudgetChars));
         let text = '';
         for await (const ev of adapter.invoke({ agent, prompt, cwd: scratch, permissionMode: 'read-only',
           allowEdit: false, timeoutMs: 60000, signal })) {
@@ -5000,7 +5116,7 @@ export class BrainstormRoom {
             this.emit({ type: 'workflow_progress', progress: this.workflowProgress });
           };
           const { steps, delivery: candidate, outputs } = await executeWorkflowRound(flow, agents, topic,
-            this.config.contextBudgetChars, meta, round, iteration, {
+            this.contextBudgetChars, meta, round, iteration, {
             signal: wave.signal, onChange: publish,
             collect: msg => { this.addMessage(msg); },
             invoke: (agent, phase, signal, taskInstruction, messageMeta, parentTurnId) => this.executeAgentTurn({
@@ -5054,7 +5170,7 @@ export class BrainstormRoom {
           }
           publish(steps, true);
           wave.signal.throwIfAborted();
-          let stop = await iteration.finish(candidate, steps, outputs, topic, this.config.contextBudgetChars, wave.signal, {
+          let stop = await iteration.finish(candidate, steps, outputs, topic, this.contextBudgetChars, wave.signal, {
             review: async taskInstruction => {
               const outcome = await this.executeAgentTurn({
                 agent: reviewer!, scenario: 'workflow', phase: '第 ' + round + ' 轮 · 循环评审', hop: 0,
@@ -6221,7 +6337,7 @@ export class BrainstormRoom {
           throw new TaskNotAcceptedError('当前没有需要压缩的新增讨论记录。');
         }
 
-        const budget = this.config.contextBudgetChars;
+        const budget = this.contextBudgetChars;
         // On stage 0 of an explicit manual compaction in a short room, allow compressing all sources if nothing
         // precedes the protected tail. Background maintenance and subsequent stages always protect recent turns.
         const windowSel = selectCompactionWindow(allSources, budget, {
@@ -6403,7 +6519,7 @@ export class BrainstormRoom {
         // Re-simulate cold start after each stage: stop as soon as dropped === 0 and headroom >= 20%.
         if (count >= sources.length) break;
         const postHealth = this.getContextHealth();
-        if (postHealth.history.projectedDropped === 0 && postHealth.history.budgetUsageRatio <= 0.8) {
+        if (postHealth.history.projectedDropped === 0 && !postHealth.history.needsCompaction) {
           break;
         }
       }

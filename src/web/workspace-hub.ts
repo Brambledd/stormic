@@ -125,6 +125,7 @@ export class WorkspaceHub {
   private readonly roomCloseTimeoutMs: number;
   private readonly runtimes = new Map<string, WorkspaceRuntime>();
   private readonly viewBindings = new Map<string, ViewBinding>();
+  private readonly pluginActivations = new Map<string, AbortController>();
   private readonly disconnectedAt = new Map<string, number>();
   private readonly navQueues = new Map<string, Promise<unknown>>();
   private readonly subscriptions = new Map<
@@ -611,6 +612,38 @@ export class WorkspaceHub {
     };
   }
 
+  // The unnamed view always reports epoch 0. A Room can also survive A → B → A
+  // while another window displays it. Neither value identifies an activation.
+  pluginActivation(scope: CapturedScope): { readonly signal: AbortSignal; check(): void } {
+    const { view } = scope;
+    let active = this.pluginActivations.get(view);
+    if (!active) {
+      active = new AbortController();
+      if (view && !this.viewBindings.get(view)?.connectionId) active.abort();
+      else this.pluginActivations.set(view, active);
+    }
+    const { signal } = active;
+    return {
+      signal,
+      check() {
+        if (signal.aborted) throw new RequestError(409, '对比视图已切换。', 'VIEW_CHANGED');
+      },
+    };
+  }
+
+  private revokePlugins(view: string): void {
+    const previous = this.pluginActivations.get(view);
+    this.pluginActivations.delete(view);
+    previous?.abort();
+  }
+
+  private selectRoom(runtime: WorkspaceRuntime, room: BrainstormRoom, view: string): void {
+    const changed = runtime.selected !== room;
+    runtime.selected = room;
+    if (view) this.revokePlugins(view);
+    if (runtime.isStartup && (changed || !view)) this.revokePlugins('');
+  }
+
   assertScopeMatches(captured: CapturedScope, requireWritableRoot = false): void {
     const fresh = this.resolveScope({
       view: captured.view,
@@ -675,6 +708,7 @@ export class WorkspaceHub {
           lastSessionByWorkspace: prevBinding?.lastSessionByWorkspace ?? new Map(),
         };
         this.viewBindings.set(view, removedBinding);
+        this.revokePlugins(view);
         initialPayload =
           'data: ' +
           JSON.stringify({
@@ -704,6 +738,7 @@ export class WorkspaceHub {
           lastSessionByWorkspace: lastMap,
         };
         this.viewBindings.set(view, binding);
+        this.revokePlugins(view);
         initialPayload =
           'data: ' +
           JSON.stringify({ type: 'state_sync', state: this.getSnapshotFor(runtime, room, nextEpoch) }) +
@@ -731,6 +766,7 @@ export class WorkspaceHub {
         const activeBinding = this.viewBindings.get(view);
         if (activeBinding?.connectionId === connectionId) {
           activeBinding.connectionId = '';
+          this.revokePlugins(view);
           this.disconnectedAt.set(view, Date.now());
           this.setGitPanelVisible(view, false);
         }
@@ -814,6 +850,7 @@ export class WorkspaceHub {
       if (this.viewBindings.get(view)?.connectionId) continue;
       this.setGitPanelVisible(view, false);
       this.viewBindings.delete(view);
+      this.revokePlugins(view);
     }
     for (const client of this.subscriptions.keys()) {
       this.writeEvent(client, ': ping\n\n');
@@ -1195,7 +1232,7 @@ export class WorkspaceHub {
       const oldWsId = existingBinding?.workspaceId ?? STARTUP_WORKSPACE_ID;
       const snapshot = this.getSnapshotFor(runtime, room, nextEpoch);
 
-      runtime.selected = room;
+      this.selectRoom(runtime, room, view);
       if (!view) {
         this.broadcastStateSync(runtime, true, room);
       } else {
@@ -1302,7 +1339,7 @@ export class WorkspaceHub {
       const nextEpoch = (existingBinding?.epoch ?? 0) + 1;
       const snapshot = this.getSnapshotFor(runtime, room, nextEpoch);
 
-      runtime.selected = room;
+      this.selectRoom(runtime, room, view);
       if (!view) {
         this.broadcastStateSync(runtime, true, room);
       } else {
@@ -1435,7 +1472,7 @@ export class WorkspaceHub {
       const binding = scope.view ? this.viewBindings.get(scope.view) : undefined;
       const nextEpoch = (binding?.epoch ?? 0) + 1;
       const snapshot = this.getSnapshotFor(runtime, room, nextEpoch);
-      runtime.selected = room;
+      this.selectRoom(runtime, room, scope.view);
       if (!scope.view) {
         this.broadcastStateSync(runtime, true, room);
       } else if (binding) {
@@ -1641,13 +1678,14 @@ export class WorkspaceHub {
       runtime.outcomes.delete(targetSessionId);
 
       if (runtime.selected === room || runtime.selected.sessionId === targetSessionId) {
-        runtime.selected = runtime.pickDefaultRoom();
+        this.selectRoom(runtime, runtime.pickDefaultRoom(), '');
       }
 
       for (const binding of this.viewBindings.values()) {
         if (binding.workspaceId === runtime.id && binding.sessionId === targetSessionId) {
           const fallbackRoom = runtime.selected;
           binding.sessionId = fallbackRoom.sessionId;
+          this.revokePlugins(binding.view);
           binding.epoch += 1;
           binding.lastSessionByWorkspace.set(runtime.id, fallbackRoom.sessionId);
           this.switchGitPresenceOnNavigate(binding.view, runtime.id, runtime.id, fallbackRoom.getExecutionRootId());
@@ -1722,6 +1760,7 @@ export class WorkspaceHub {
         this.gitVisibleViews.delete(view);
         binding.removedWorkspace = { id: removed.id, name: removed.name, rootPath: removed.rootPath };
         binding.sessionId = '';
+        this.revokePlugins(view);
         binding.epoch += 1;
         for (const [client, sub] of this.subscriptions) {
           if (sub.view !== view) continue;
@@ -2099,6 +2138,7 @@ export class WorkspaceHub {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    for (const view of this.pluginActivations.keys()) this.revokePlugins(view);
     this.gitVisibleViews.clear();
     this.disconnectedAt.clear();
     this.viewBindings.clear();

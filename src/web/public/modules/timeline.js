@@ -1,6 +1,7 @@
 import { systemText, fileCount, isEnglish, t } from './i18n.js';
 import { syncReplyTools } from './reply-tools.js';
-import { prepareDirectedQuote } from './composer.js';
+import { prepareDirectedQuote, startPluginCreation } from './composer.js';
+import { appendPluginReceipt } from './plugin-project.js';
 import { renderMessageImages } from './images.js';
 import { decorateDiscussionCard, syncDiscussion } from './discussion.js';
 import { bindMessageTools, registerMessageTools, resetMessageTools } from './message-tools.js';
@@ -621,6 +622,7 @@ export function markVerifyCardsStale(messageIds, reason) {
 }
 
 function phaseLabel(phase) {
+  if (phase === 'plugin:create') return t('创建插件');
   if (!isEnglish() || !phase) return phase;
   if (/^里程碑压缩草稿 \d+\/\d+$/.test(phase)) return phase.replace('里程碑压缩草稿', 'Compaction draft');
   const match = /^阶段([123])·(独立思考|交叉质询|扇入综合|吸收补充纸条)(#\d+)?( \[严格\])?$/.exec(phase);
@@ -1012,7 +1014,7 @@ function appendMessageCard(msg, scroll = true, retained) {
       ? `
         <div class="msg-hover-bar">
           <button type="button" class="hover-act" data-hover="copy"></button>
-          ${isIncompleteTurn && senderExistsGlobally ? `<button type="button" class="hover-act hover-act-retry" data-hover="retry"></button>` : ''}
+          ${isIncompleteTurn && senderExistsGlobally && msg.phase !== 'plugin:create' ? `<button type="button" class="hover-act hover-act-retry" data-hover="retry"></button>` : ''}
           ${canQuote && state.forkedFrom && msg.seq > state.forkedFrom.seq ? `<button type="button" class="hover-act" data-hover="return"></button>` : ''}
           ${forkBtnHtml}
         </div>
@@ -1061,6 +1063,7 @@ function appendMessageCard(msg, scroll = true, retained) {
     event.currentTarget.setAttribute('aria-expanded', String(!info.hidden));
   });
 
+  if (msg.phase === 'plugin:create' && msg.role === 'agent') appendPluginReceipt(card, msg, startPluginCreation);
   if (['workflow:call', 'workflow:end', 'workflow:approval'].includes(msg.phase) && msg.meta?.runId) {
     const button = document.createElement('button');
     button.className = 'wf-view-run';
@@ -1267,6 +1270,10 @@ export function refreshTimelineLanguage() {
 }
 
 function refreshCardLabels(card, msg, telemetry = turnDetails(msg)) {
+  if (msg.phase === 'plugin:create' && msg.role === 'agent' && card.querySelector('.plugin-receipt')) {
+    card.querySelector('.plugin-receipt').remove();
+    appendPluginReceipt(card, msg, startPluginCreation);
+  }
   const setText = (selector, text) => {
     const node = card.querySelector(selector);
     if (node) node.textContent = text;
@@ -2085,23 +2092,25 @@ export function renderContextRibbon() {
       }
     }
 
-    // Priority 4: Context compaction or thread window governance
+    // Priority 4: Room history only. Member window usage stays in the context tray.
     if (!primaryAction) {
-      const { health, latest, dropped, ratio, maxGapCount, unfinished, attentionReason, needsAttention } = roomContextPressure();
+      const { health, latest, dropped, maxGapCount, unfinished, needsAttention } = roomContextPressure();
       const latestSeq = latest?.seq ?? state.messages.at(-1)?.seq ?? 0;
       const shouldShow = needsAttention && (latest ? latest.seq >= (user?.seq || 0) : Boolean(health));
       if (shouldShow) {
-        const pct = Math.round(ratio * 100);
-        if (attentionReason === 'window' && health?.history && !health.history.needsCompaction && hooks.openBriefPopover) {
-          label = isEnglish()
-            ? `Member context window ${pct}% full. Review threads or hand off.`
-            : `成员上下文窗口已占用 ${pct}%，建议管理线程或发起交接`;
-          hintTag = `context-window:${latestSeq}:${pct}`;
+        if (dropped >= 8 || health?.history?.needsCompaction) {
+          const histPct = Math.round((health?.history?.budgetUsageRatio || 0) * 100);
+          label = dropped >= 8
+            ? isEnglish() ? `Messages omitted: ${dropped}. Use /recall to retrieve them.` : `本次上下文已省略 ${dropped} 条消息，可用 /recall 按序号补读`
+            : isEnglish() ? `Uncompacted history reached ${histPct}% of budget. Consider compacting.` : `未压缩历史已占预算 ${histPct}%，建议压缩整理历史`;
+          hintTag = `compact:${latestSeq}:${dropped}:${histPct}`;
           primaryAction = {
-            text: t('管理视野与线程 →'),
-            run: () => { hooks.openBriefPopover?.(); },
+            text: t('压缩全室历史'),
+            run: async () => {
+              await apiFetch('/api/compact', { method: 'POST', body: '{}' });
+            },
           };
-        } else if (attentionReason === 'gaps' && maxGapCount > 0 && hooks.openBriefPopover) {
+        } else if (maxGapCount >= 8 && hooks.openBriefPopover) {
           label = isEnglish()
             ? `Member history has ${maxGapCount} gaps. Review context or use /recall.`
             : `成员存在 ${maxGapCount} 条历史缺口，可查看视野或用 /recall 补读`;
@@ -2110,25 +2119,11 @@ export function renderContextRibbon() {
             text: t('管理视野与线程 →'),
             run: () => { hooks.openBriefPopover?.(); },
           };
-        } else if (attentionReason === 'unfinished' && unfinished) {
+        } else if (unfinished) {
           label = isEnglish()
             ? `Last compaction incomplete (draft ${unfinished}). Resume room compaction.`
             : `上次历史压缩未完成（草稿 ${unfinished}），可继续压缩整理`;
           hintTag = `compact-unfinished:${latestSeq}:${unfinished}`;
-          primaryAction = {
-            text: t('压缩全室历史'),
-            run: async () => {
-              await apiFetch('/api/compact', { method: 'POST', body: '{}' });
-            },
-          };
-        } else if (dropped >= 8 || ratio >= 0.78 || health?.history?.needsCompaction) {
-          const histPct = Math.round((health?.history?.budgetUsageRatio || 0) * 100);
-          label = dropped >= 8
-            ? isEnglish() ? `Messages omitted: ${dropped}. Use /recall to retrieve them.` : `本次上下文已省略 ${dropped} 条消息，可用 /recall 按序号补读`
-            : ratio >= 0.78
-              ? isEnglish() ? `Context ${pct}% full. Consider compacting history.` : `当前上下文窗口已占用 ${pct}%，建议压缩整理历史`
-              : isEnglish() ? `Uncompacted history reached ${histPct}% of budget. Consider compacting.` : `未压缩历史已占预算 ${histPct}%，建议压缩整理历史`;
-          hintTag = `compact:${latestSeq}:${dropped}:${pct}:${histPct}`;
           primaryAction = {
             text: t('压缩全室历史'),
             run: async () => {

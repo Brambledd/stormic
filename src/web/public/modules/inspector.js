@@ -79,6 +79,12 @@ function closeMobileSessions() {
   syncDrawerBackdrop();
 }
 
+export function closeMobileDrawers() {
+  if (window.innerWidth > 960) return;
+  closeMobileSessions();
+  setRightPanelMode('closed', { persistDesktop: false });
+}
+
 export function restoreLayout() {
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 960;
   const savedLeft = localStorage.getItem('bs.leftCollapsed');
@@ -951,11 +957,7 @@ export function bindInspectorEvents() {
     syncDrawerBackdrop();
   });
 
-  el.drawerBackdrop?.addEventListener('click', () => {
-    el.workspace.classList.add('left-collapsed');
-    el.btnToggleLeft?.classList.remove('active');
-    setRightPanelMode('closed', { persistDesktop: false });
-  });
+  el.drawerBackdrop?.addEventListener('click', closeMobileDrawers);
 
   window.matchMedia('(max-width: 960px)').addEventListener('change', restoreLayout);
   window.addEventListener('resize', () => {

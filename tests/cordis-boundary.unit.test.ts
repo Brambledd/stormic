@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Context, openScope } from '../experiments/cordis/runtime.js';
 import { approveCounter, driveGuest } from '../experiments/cordis/boundary.js';
 import { comparisonFixture } from '../scripts/cordis-fixture.js';
+import { createPluginTask, type PluginTask } from '../src/core/plugin-task.js';
 import { DEFAULT_CONFIG } from '../src/core/config.js';
 import type { ReplyComparison } from '../src/core/types.js';
 import { startWebServer } from '../src/web/server.js';
@@ -37,11 +38,12 @@ function steps(...ops: number[]) {
 const target = {
   workspace: 'w', room: 'a', comparison: 'c', plugin: 'counter', version: '1', instance: 'one', activation: 'initial',
 };
+const rootTask = () => createPluginTask(new AbortController().signal, 3, 10_000);
 function setup(code = steps(read, save), readCount = vi.fn(async (_signal: AbortSignal) => 7)) {
   const current = { ...target };
   const control = new AbortController();
   const grant = approveCounter({ format: 'wasm', code }, {
-    current: () => current, signal: control.signal, readCount,
+    current: () => current, signal: control.signal, task: rootTask(), readCount,
   });
   return { grant, current, control, readCount };
 }
@@ -58,7 +60,7 @@ it('projects the count of an existing room A comparison without new analysis or 
     const journal = app.store.loadSession('a')!.messages;
     const active = { ...target, comparison: comparison.key };
     const grant = approveCounter({ format: 'wasm', code: steps(read, save) }, {
-      current: () => active, signal: scope.signal,
+      current: () => active, signal: scope.signal, task: rootTask(),
       async readCount(_signal, approved) {
         if (approved.room !== 'a' || approved.comparison !== comparison.key) throw Error('unapproved');
         return comparison.divergences.length;
@@ -84,7 +86,7 @@ it('pins the approved bytes and count to one disposable instance and one run', a
   expect(await grant.run()).toBe('used');
   expect(await first).toBe('completed');
   expect(readCount).toHaveBeenCalledOnce();
-  expect(readCount).toHaveBeenCalledWith(expect.any(AbortSignal), target);
+  expect(readCount).toHaveBeenCalledWith(expect.any(AbortSignal), target, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   expect(grant.stored).toBe(7);
   expect(sibling.grant.stored).toBeUndefined();
   expect(await grant.run()).toBe('used');
@@ -116,7 +118,7 @@ it('drops late results and stops on Cordis disposal even if a provider ignores c
   const pending = new Promise<number>(resolve => { finish = resolve; });
   const started = new Promise<AbortSignal>(resolve => { begin = resolve; });
   const grant = approveCounter({ format: 'wasm', code: steps(read, save) }, {
-    current: () => target, signal: scope.signal,
+    current: () => target, signal: scope.signal, task: rootTask(),
     readCount(signal) { begin(signal); return pending; },
   });
   const task = grant.run();
@@ -138,6 +140,100 @@ it('charges repeated requests to one budget before invocation, preserving comple
   expect(grant.audit.events).toEqual(['read', 'saved', 'read', 'limit']);
 });
 
+it('retains the per-guest limit under a larger root and cannot extend or revive a parent', async () => {
+  const signal = new AbortController().signal;
+  const root = createPluginTask(signal, 12, 10_000);
+  const grant = approveCounter({ format: 'wasm', code: steps(read, read, read, read) }, {
+    current: () => target, signal, task: root, async readCount() { return 1; },
+  });
+  expect(await grant.run()).toBe('limit');
+  expect(root.remaining).toBe(9);
+  const child = root.fork(signal, 0);
+  expect(() => child.fork(signal, 10_000).enter()).toThrow('deadline');
+  root.enter();
+  expect(root.remaining).toBe(8);
+});
+
+it('shares one root budget across four concurrent grants, retries and nested Cordis services', async () => {
+  const scope = await openScope(new Context(), 'w/a');
+  const root = rootTask();
+  const calls: string[] = [];
+  try {
+    await scope.ctx.plugin(ctx => {
+      ctx.provide('countLeaf', { async read(task: PluginTask) {
+        task.enter();
+        calls.push('leaf');
+        await new Promise(resolve => setImmediate(resolve));
+        task.check();
+        return 2;
+      } });
+      ctx.provide('countProxy', { async read(task: PluginTask) {
+        // The worker dispatch already charged this first hop.
+        calls.push('proxy');
+        return ctx.get('countLeaf').read(task);
+      } });
+    });
+    const grants = Array.from({ length: 4 }, () => approveCounter({ format: 'wasm', code: steps(read, read, read) }, {
+      current: () => target, signal: scope.signal, task: root,
+      readCount(_signal, _approved, task) { return scope.ctx.get('countProxy').read(task); },
+    }));
+    expect(await Promise.all(grants.map(grant => grant.run()))).toEqual(Array(4).fill('limit'));
+    expect(calls).toEqual(['proxy', 'leaf', 'proxy']);
+    expect(root.remaining).toBe(0);
+    expect(() => root.fork(scope.signal).enter()).toThrow('limit');
+    expect(await setup().grant.run()).toBe('completed');
+  } finally {
+    await scope.dispose();
+  }
+});
+
+it.each(['deadline', 'revoked'])('propagates parent %s to a nested worker and drops late data', async reason => {
+  const scope = new AbortController();
+  const parent = createPluginTask(scope.signal, 6, 1500);
+  const child = new AbortController();
+  let release!: (value: number) => void;
+  const pending = new Promise<number>(resolve => { release = resolve; });
+  let started!: (signal: AbortSignal) => void;
+  const ready = new Promise<AbortSignal>(resolve => { started = resolve; });
+  let inner!: ReturnType<typeof approveCounter>;
+  let innerRun!: ReturnType<typeof inner.run>;
+  const manifest = { format: 'wasm', code: steps(read, save) };
+  const outer = approveCounter(manifest, {
+    current: () => target, signal: child.signal, task: parent,
+    async readCount(_signal, _approved, task) {
+      inner = approveCounter(manifest, {
+        current: () => ({ ...target, instance: 'nested' }), signal: child.signal, task,
+        async readCount(signal, _approved, branch) {
+          expect(branch.deadline).toBe(parent.deadline);
+          started(signal);
+          return pending;
+        },
+      });
+      innerRun = inner.run();
+      await innerRun;
+      return inner.stored ?? 0;
+    },
+  });
+  const run = outer.run();
+  try {
+    const signal = await Promise.race([ready, run]);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    if (reason === 'revoked') scope.abort();
+    expect(await run).toBe(reason);
+    expect((signal as AbortSignal).aborted).toBe(true);
+    expect(await innerRun).toBe(reason);
+    expect(child.signal.aborted).toBe(false);
+  } finally {
+    release(7);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  expect(parent.remaining).toBe(4);
+  for (const grant of [inner, outer]) {
+    expect(grant.stored).toBeUndefined();
+    expect(grant.audit.events).toEqual([reason]);
+  }
+});
+
 it('terminates an unresponsive Wasm loop at the two-second deadline and waits for exit', async () => {
   // (loop br 0) unreachable
   const terminate = vi.spyOn(Worker.prototype, 'terminate');
@@ -157,7 +253,7 @@ it('rejects install hooks, dependency builds, scripts and oversized input before
     { format: 'js' }, { code: 'x' }, { code: new Uint8Array(4097) },
   ]) {
     expect(() => approveCounter({ ...manifest, ...change }, {
-      current: () => target, signal: new AbortController().signal, readCount,
+      current: () => target, signal: new AbortController().signal, task: rootTask(), readCount,
     })).toThrow('invalid package');
   }
   expect(readCount).not.toHaveBeenCalled();
@@ -261,7 +357,7 @@ it.each(['web', 'desktop'])('pairs denied guest requests with trusted probes in 
     expect(rejected.status).toBe(403);
     expect(config.permissionMode).toBe('read-only');
     for (const op of probes.keys()) {
-      const result = await driveGuest(steps(read, op), new AbortController().signal, dispatch, () => true);
+      const result = await driveGuest(steps(read, op), rootTask(), dispatch, () => true);
       expect(result).toBe('completed');
     }
     expect(readFile).toHaveReturnedWith(marker);
@@ -304,7 +400,7 @@ it('does not invoke package accessors and ignores private fields on trusted scop
   const getter = vi.fn(() => steps());
   const host = {
     current: () => ({ ...target, notes: 'SYNTHETIC_PRIVATE_MARKER' }),
-    signal: new AbortController().signal, readCount: vi.fn(),
+    signal: new AbortController().signal, task: rootTask(), readCount: vi.fn(),
   };
   const manifest = Object.defineProperty({ format: 'wasm' }, 'code', { get: getter });
   expect(() => approveCounter(manifest, host)).toThrow('invalid package');
@@ -358,7 +454,7 @@ it.each([7, 8])('lets the guest decide whether to store the projected count %i',
 it('clears storage and suppresses provider details when a workspace disappears', async () => {
   const current = vi.fn(() => target);
   const grant = approveCounter({ format: 'wasm', code: steps(read, save) }, {
-    current, signal: new AbortController().signal, async readCount() { return 3; },
+    current, signal: new AbortController().signal, task: rootTask(), async readCount() { return 3; },
   });
   expect(await grant.run()).toBe('completed');
   current.mockImplementation(() => { throw Error('SYNTHETIC_PRIVATE_MARKER'); });

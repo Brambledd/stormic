@@ -81,6 +81,9 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
   ];
 
   await runBrowser({ shotsDir, cwd: dirA, registry: registryDir, folder: dirB, timeout: 15000, agents }, async ({ url, context, page, errors }) => {
+    await page.route('**/api/subscription-quotas', route => route.fulfill({ json: {
+      accounts: [{ name: 'Example', windows: [{ name: 'Weekly', remaining: 12 }] }],
+    } }));
     await page.goto(url);
     await page.locator('#btn-settings').waitFor();
     await page.locator('#btn-toggle-git').waitFor();
@@ -113,8 +116,19 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
       });
       assert.deepEqual(footer.ids, ['btn-settings', 'btn-quotas']);
       assert.ok(footer.sameRow && footer.fits && footer.height <= 70, 'Rail footer should fit in one row');
+      for (const id of [...footer.ids, 'btn-toggle-right']) {
+        const button = page.locator('#' + id);
+        assert.ok(await button.locator('svg.icon').isVisible(), id);
+        assert.equal((await button.textContent()).trim(), '', id);
+        assert.ok(await button.getAttribute('aria-label'), id);
+      }
     };
     await verifyRail();
+    await page.locator('#btn-quotas .quota-low').waitFor();
+    await page.locator('#btn-quotas').click();
+    await page.locator('#quota-list').getByText('剩余 12%').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#quota-panel').waitFor({ state: 'hidden' });
 
     // Preferences should never reload a live room or rewrite a user's draft.
     const settings = page.locator('#settings-dialog');
@@ -126,6 +140,10 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
     await choose('language', 'en');
     await choose('theme', 'dark');
     assert.equal(await settings.locator('#settings-title').innerText(), 'Settings');
+    assert.equal(await page.locator('#btn-settings').getAttribute('aria-label'), 'Settings');
+    assert.equal(await page.locator('#btn-quotas').getAttribute('aria-label'), 'Quotas');
+    assert.equal(await page.locator('#quota-title').textContent(), 'Quotas');
+    assert.equal(await page.locator('#btn-toggle-right').getAttribute('aria-label'), 'Room panel and files');
     assert.equal(await page.locator('#btn-new-session span').textContent(), 'New room');
     // Only settings launchers provide a path back. Returning restores the launcher focus.
     for (const id of ['btn-workspaces', 'btn-workflows', 'btn-manage-agents']) {
@@ -165,6 +183,21 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
     await page.locator('#git-branch-name').getByText('master').waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
     assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), 'dark');
+    await page.locator('#btn-plugins').click();
+    await page.locator('#btn-migrate-dsh').click();
+    await page.locator('#dsh-manifest').setInputFiles({ name: 'package.json', mimeType: 'application/json',
+      buffer: Buffer.from('{"name":"sample","dsh":{"client":{}}}') });
+    await page.locator('#dsh-sources').setInputFiles({ name: 'index.js', mimeType: 'text/javascript',
+      buffer: Buffer.from('fetch("PRIVATE"); window.location') });
+    await page.locator('#dsh-migration [data-report]').getByText(/network/).waitFor();
+    assert.equal(await page.locator('#dsh-migration [data-project-open]').isVisible(), false);
+    await page.locator('#dsh-sources').setInputFiles({ name: 'index.js', mimeType: 'text/javascript',
+      buffer: Buffer.from('turn/end') });
+    await page.locator('#dsh-migration').getByRole('checkbox', { name: 'Previous turn', exact: true }).check();
+    await page.getByRole('button', { name: 'Preview project' }).click();
+    await page.locator('#plugin-project [data-card=previous]').getByText('Waiting for you').waitFor();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.locator('#btn-settings').click();
     await choose('language', 'zh-CN');
     await choose('theme', 'light');
@@ -468,6 +501,25 @@ await withFixture('workspaces', async ({ shotsDir, root: tmpRoot, waitForSignal,
       assert.equal(topbarOverflow, false, `Topbar overflowed at ${width}px`);
       assert.equal(topbarNoCollision, true, `Topbar overlapped at ${width}px`);
       await verifyRail();
+      await page.locator('#btn-plugins-rail').click();
+      assert.ok(await page.locator('#plugins-home').evaluate(n => n.scrollWidth <= n.clientWidth));
+      await page.locator('#btn-migrate-dsh').click();
+      assert.ok(await page.locator('#dsh-migration .git-dialog-body').evaluate(n => n.scrollWidth <= n.clientWidth));
+      const migration = page.locator('#dsh-migration');
+      await migration.locator('#dsh-manifest').setInputFiles({ name: 'package.json', mimeType: 'application/json',
+        buffer: Buffer.from('{"name":"mobile","dsh":{"client":{}}}') });
+      await migration.locator('#dsh-sources').setInputFiles({ name: 'index.js', mimeType: 'text/javascript',
+        buffer: Buffer.from('turn/end inputTokens totalTokens cacheWriteTokens') });
+      await migration.locator('[value="storage.previous"]').check();
+      assert.ok(await migration.locator('.git-dialog-body').evaluate(n => n.scrollWidth <= n.clientWidth));
+      await migration.locator('[data-project-open]').click();
+      const project = page.locator('#plugin-project');
+      await project.locator('[data-card=previous]').waitFor();
+      assert.ok(await project.evaluate(n => n.scrollWidth <= n.clientWidth));
+      await page.keyboard.press('Escape');
+      await migration.locator('[data-project-open]:focus').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('#btn-plugins-rail:focus').waitFor();
       await page.locator('#btn-settings').click();
       await page.locator('#btn-workspaces').click();
       assert.ok(await page.locator('#ws-dialog-body').evaluate(n => n.scrollWidth <= n.clientWidth));

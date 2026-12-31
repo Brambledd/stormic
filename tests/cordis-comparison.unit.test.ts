@@ -108,7 +108,8 @@ it('does not enter plugins when off, observes without changing output, and recov
   const off = await compare();
   expect(render).not.toHaveBeenCalled();
   expect(await compare({ comparisonMode:'shadow' })).toEqual(off);
-  expect(render).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/a$/), { consensus: 1, divergences: 2 }, 'shadow');
+  expect(render).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/a$/), { consensus: 1, divergences: 2 }, 'shadow',
+    expect.objectContaining({ signal: expect.any(AbortSignal), remaining: 0 }));
   render.mockRejectedValueOnce(new Error('private failure'));
   expect(await compare({ comparisonMode:'ab' })).toEqual({ ...off, presentationFailed:true });
   expect(await compare()).toEqual(off);
@@ -131,6 +132,54 @@ it('checks the active room again after the plugin resolves', async () => {
   }
   expect((await pending).status).toBe(409);
   expect(app.calls).toHaveLength(1);
+});
+
+it.each(['compare-replies', 'compare-replies/view'])('rejects a no-view A-B-A result on %s', async path => {
+  // A second window keeps the very same Room alive through both switches.
+  const observer = await fetch(app.url + '/api/events?session=a', { headers: { 'X-Brainstorm-View': 'observer' } });
+  expect(observer.status).toBe(200);
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const render = vi.spyOn(plugins, 'renderComparison').mockImplementationOnce(async () => {
+    await gate; // The provider can ignore cancellation.
+    return { order: ['consensus'], sources: [] };
+  });
+  const body = { ...(path.endsWith('/view') ? counts : request), comparisonMode: 'a' };
+  const pending = app.post(path, body);
+  try {
+    await expect.poll(() => render.mock.calls.length).toBe(1);
+    for (const id of ['b', 'a']) expect((await app.post(`sessions/${id}/load`, {})).ok).toBe(true);
+  } finally {
+    resume();
+    await observer.body?.cancel();
+  }
+  expect((await pending).status).toBe(409);
+  expect(render.mock.calls[0]![3].signal.aborted).toBe(true);
+  expect((await app.post(path, body)).status).toBe(200);
+  expect(app.calls).toHaveLength(path.endsWith('/view') ? 0 : 1);
+});
+
+it('keeps an observer active across unnamed navigation and revokes it on reconnect', async () => {
+  const headers = { 'X-Brainstorm-View': 'observer', 'Content-Type': 'application/json' };
+  const connect = () => fetch(app.url + '/api/events?session=a', { headers });
+  const stream = await connect();
+  const render = vi.spyOn(plugins, 'renderComparison');
+  const view = () => fetch(app.url + '/api/compare-replies/view', {
+    headers, method: 'POST', body: JSON.stringify({ ...counts, comparisonMode: 'b' }),
+  });
+  let replacement: Response | undefined;
+  try {
+    expect((await view()).status).toBe(200);
+    const first = render.mock.calls[0]![3];
+    expect((await app.post('sessions/b/load', {})).ok).toBe(true);
+    expect(first.signal.aborted).toBe(false);
+    replacement = await connect();
+    expect(first.signal.aborted).toBe(true);
+    expect((await view()).status).toBe(200);
+  } finally {
+    await stream.body?.cancel();
+    await replacement?.body?.cancel();
+  }
 });
 
 it('keeps the unmodified API when the experiment is not enabled', async () => {

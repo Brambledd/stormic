@@ -15,6 +15,7 @@ import type {
   RoomContextHealth,
   SessionCompaction,
   TokenUsage,
+  WindowSample,
 } from './types.js';
 
 function tokenUsageTotal(usage?: TokenUsage): number {
@@ -27,7 +28,7 @@ function tokenUsageTotal(usage?: TokenUsage): number {
 
 export const WINDOW_ATTENTION_THRESHOLD = 0.78;
 export const HANDOFF_AUTO_THRESHOLD = 0.85;
-export const HISTORY_ATTENTION_RATIO = 0.85;
+export const AUTO_COMPACT_THRESHOLD = 0.8;
 export const GAP_ATTENTION_COUNT = 8;
 
 const SYNTHETIC_PROBE_AGENT: AgentConfig = {
@@ -46,6 +47,8 @@ export interface ComputeRoomContextHealthInput {
   readonly agentStates: ReadonlyMap<string, AgentRuntimeState>;
   readonly activeCompaction?: SessionCompaction;
   readonly budgetChars: number;
+  readonly historyBudgetOverride?: number;
+  readonly codexWindowFor?: (agent: AgentConfig, sample?: WindowSample) => AgentContextHealth['codexWindow'];
   readonly permissionMode: PermissionMode;
   readonly pinnedBrief?: string;
   readonly contextPolicy?: BrainstormConfig['contextPolicy'];
@@ -148,6 +151,7 @@ function buildAgentHealth(
   autoHandoffEnabled: boolean,
   canHandoff: boolean,
   now: number,
+  codexWindowFor: ComputeRoomContextHealthInput['codexWindowFor'],
 ): AgentContextHealth {
   const bound = Boolean(slot?.sessionId && slot?.binding);
   const sample = bound ? currentWindow(slot?.windowSample, now) : undefined;
@@ -176,6 +180,7 @@ function buildAgentHealth(
       sampledAt: sample.sampledAt, sampleExpiresAt: sample.sampledAt + SAMPLE_TTL,
     } : {}),
     ...(lastWindowSample ? { lastWindowSample } : {}),
+    ...(agent.adapter === 'codex' && codexWindowFor ? { codexWindow: codexWindowFor(agent, sample) } : {}),
     ...(autoHandoffEnabled && canHandoff ? { autoHandoffThreshold: HANDOFF_AUTO_THRESHOLD } : {}),
     ...(usageRatio !== undefined ? { usageRatio } : {}),
     confidence,
@@ -243,18 +248,18 @@ export function computeRoomContextHealth(input: ComputeRoomContextHealthInput): 
   const unfinishedDraft = detectUnfinishedDraft(input.messages, maintenanceRunning);
   const needsCompaction =
     uncompactedSources.length > 0 &&
-    (projectedDropped >= GAP_ATTENTION_COUNT || budgetUsageRatio >= HISTORY_ATTENTION_RATIO);
+    (projectedDropped >= GAP_ATTENTION_COUNT || uncompactedChars / budgetChars >= AUTO_COMPACT_THRESHOLD);
 
   const agents: AgentContextHealth[] = [];
   for (const agent of input.agents) {
     const state = input.agentStates.get(agent.id);
     const canPrimary = input.canHandoffAgent ? input.canHandoffAgent(agent, state) : false;
     agents.push(
-      buildAgentHealth(agent, state, 'primary', lastCompactedSeq, autoHandoffEnabled, canPrimary, now),
+      buildAgentHealth(agent, state, 'primary', lastCompactedSeq, autoHandoffEnabled, canPrimary, now, input.codexWindowFor),
     );
     if (state?.observerSession?.sessionId && state.observerSession.binding) {
       agents.push(
-        buildAgentHealth(agent, state.observerSession, 'observer', lastCompactedSeq, autoHandoffEnabled, false, now),
+        buildAgentHealth(agent, state.observerSession, 'observer', lastCompactedSeq, autoHandoffEnabled, false, now, input.codexWindowFor),
       );
     }
   }
@@ -295,6 +300,8 @@ export function computeRoomContextHealth(input: ComputeRoomContextHealthInput): 
       uncompactedMessages: uncompactedSources.length,
       uncompactedChars,
       historyBudgetChars: budgetChars,
+      historyBudgetOverride: input.historyBudgetOverride,
+      autoCompactThreshold: AUTO_COMPACT_THRESHOLD,
       budgetUsageRatio,
       lastCompactedSeq,
       coveredMessageCount: input.activeCompaction?.coveredMessageCount ?? 0,

@@ -31,18 +31,11 @@ function windowRow(w) {
 
 export function renderQuotas() {
   const btn = byId('btn-quotas'), panel = byId('quota-panel');
-  const title = lang('订阅额度','Quotas');
-  btn.querySelector('span').textContent = byId('quota-title').textContent = title;
   const accounts = data?.accounts || [];
   const values = accounts.flatMap(a => a.windows.map(left)).filter(Number.isFinite);
   const min = Math.min(...values);
-  const badge = btn.querySelector('strong');
-  badge.textContent = values.length ? percent(min) : '—';
-  badge.classList.toggle('quota-low', min < 20);
-  btn.title = accounts.map(a => {
-    const nums = a.windows.map(left).filter(Number.isFinite);
-    return a.name+' · '+(nums.length ? lang('最低剩余 ','Min left ')+percent(Math.min(...nums)) : '—');
-  }).join('\n');
+  btn.querySelector('.icon').classList.toggle('quota-low', min < 20);
+  btn.ariaDescription = values.length ? lang('最低剩余 ', 'Min left ') + percent(min) : null;
   const refresh = byId('quota-refresh');
   refresh.disabled = busy;
   refresh.textContent = busy ? lang('读取中…','Loading…') : lang('刷新','Refresh');

@@ -1,4 +1,6 @@
 import { dataDirName } from '../core/brand.js';
+import { portableApi } from '../core/portable-contract.js';
+import { examplePlugin } from '../core/plugin-project.js';
 import { randomUUID } from 'node:crypto';
 import { RoomMessenger } from './room-messenger.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -1115,6 +1117,7 @@ export class WorkspaceRuntime {
     return {
       backgroundSessions: true,
       capabilities: {
+        pluginCreation: { version: 1, portableApi, example: examplePlugin },
         ...(extra.comparisonPlugins ? { comparisonPlugins: true } : {}),
         git: true,
         workspaces: extra.workspacesEnabled,

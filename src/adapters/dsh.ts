@@ -144,7 +144,7 @@ export class DshAdapter implements AgentAdapter {
     const key = connection(agent);
     const patch = buildDshPatch(req);
     const scope = createHash('sha256').update(JSON.stringify([cwd, agent.id, agent.apiBaseUrl, agent.model, permissionMode])).digest('hex');
-    const home = join(brandEnv('DSH_DIR') || join(homedir(), dataDirName(homedir()), 'dsh'), scope);
+    const home = req.transientStateDir ?? join(brandEnv('DSH_DIR') || join(homedir(), dataDirName(homedir()), 'dsh'), scope);
     await mkdir(home, { recursive: true, mode: 0o700 });
     const file = join(home, randomUUID() + '.yml');
     const env = { ...cliProviderEnv(agent), ...inbox?.env,

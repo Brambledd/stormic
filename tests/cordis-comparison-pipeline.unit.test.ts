@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { createPluginTask } from '../src/core/plugin-task.js';
 import {
   countBadge, defaultProvider, divergenceFirst, present,
   type Middleware, type Provider, type View,
@@ -177,6 +178,17 @@ it('keeps the original chain and functions across an asynchronous update', async
   const result = await pending;
   expect(result.view).toEqual({ ...reversed, badge: 2 });
   expect(result.trace.steps).toEqual(['pause@1', 'B@1', 'A@1']);
+});
+
+it('charges the whole display chain before dispatch and cannot retry on an exhausted task', async () => {
+  const task = createPluginTask(new AbortController().signal, 1, 1000);
+  const render = vi.fn(divergenceFirst.render);
+  const first = await present(counts, { ...divergenceFirst, render }, [countBadge], { ...options, task });
+  expect(first.view).toEqual(original);
+  expect(first.trace).toMatchObject({ reason: 'limit', steps: ['B@1'] });
+  const retry = await present(counts, { ...divergenceFirst, render }, [], { ...options, task });
+  expect(retry.trace).toMatchObject({ reason: 'limit', steps: [] });
+  expect(render).not.toHaveBeenCalled();
 });
 
 it('falls back on timeout and prevents late middleware from entering the provider', async () => {

@@ -218,9 +218,9 @@ function getPushSummary(s) {
   return { checkTarget, remotes, hasRemote, hasUpstream, ahead, behind, canPublish, canPush };
 }
 
-async function runBatchStage(action, { fileIds = null, all = false, openCommitAfter = false } = {}) {
+async function runBatchStage(action, { fileIds, openCommitAfter = false }) {
   const status = state.git.status;
-  if (!status || status.availability !== 'ready' || !status.revision || state.git.busyOp) return;
+  if (!fileIds.length || !status || status.availability !== 'ready' || !status.revision || state.git.busyOp) return;
   if (!status.permissions?.canWrite) {
     toast(systemText(status.permissions?.writeDisabledReason) || t('当前仅支持只读审查'), 'error');
     return;
@@ -237,8 +237,7 @@ async function runBatchStage(action, { fileIds = null, all = false, openCommitAf
       method: 'POST',
       body: JSON.stringify({
         action,
-        ...(fileIds ? { fileIds } : {}),
-        all: Boolean(all),
+        fileIds,
         revision: status.revision,
         requestId,
       }),
@@ -606,7 +605,7 @@ function renderRepoTab(s) {
   const unstagedFiles = s.files.filter(f => f.layer === 'unstaged');
   const tracked = unstagedFiles.filter(f => f.kind !== 'untracked');
   const untracked = unstagedFiles.filter(f => f.kind === 'untracked');
-  const eligibleUnstaged = unstagedFiles.filter(isEligibleForQuickStage);
+  const eligibleTracked = tracked.filter(isEligibleForQuickStage);
   appendRepoGroup(t('已暂存'), stagedFiles, canWrite);
   appendRepoGroup(t('未暂存'), tracked, canWrite);
   appendRepoGroup(t('未跟踪'), untracked, canWrite);
@@ -681,18 +680,23 @@ function renderRepoTab(s) {
     el.btnGitPrimary.disabled = state.git.busyOp || s.counts.protectedStaged > 0;
     el.btnGitPrimary.title = t('打开提交核对窗口');
     el.btnGitPrimary.onclick = () => void openCommitReviewDialog();
-  } else if (eligibleUnstaged.length > 0) {
-    const newCount = untracked.filter(isEligibleForQuickStage).length;
-    el.gitFootHint.textContent = t('可点文件右侧 + 逐个暂存，或直接暂存全部并核对提交。');
-    if (newCount > 0 && newCount < eligibleUnstaged.length) {
-      el.gitFootHint.textContent = isEnglish()
-        ? `Stage & commit includes ${newCount} untracked ${newCount === 1 ? 'file' : 'files'}. Use Stage group to select one group.`
-        : `“暂存并提交”会包含 ${newCount} 个未跟踪文件。可点“暂存本组”单独选择。`;
-    }
-    el.btnGitPrimary.textContent = `${t('暂存并提交 ·')} ${eligibleUnstaged.length}`;
+  } else if (eligibleTracked.length > 0) {
+    el.gitFootHint.textContent = untracked.length
+      ? t('只暂存已跟踪文件的改动。未跟踪文件需手动暂存。')
+      : t('暂存已跟踪文件的改动，核对后再提交。');
+    el.btnGitPrimary.textContent = `${t('暂存并核对')} · ${eligibleTracked.length}`;
     el.btnGitPrimary.disabled = state.git.busyOp;
-    el.btnGitPrimary.title = t('暂存所有可安全提交的文件并打开提交核对窗口');
-    el.btnGitPrimary.onclick = () => void runBatchStage('stage', { all: true, openCommitAfter: true });
+    el.btnGitPrimary.title = el.gitFootHint.textContent;
+    el.btnGitPrimary.onclick = () => void runBatchStage('stage', {
+      fileIds: eligibleTracked.map(f => f.fileId),
+      openCommitAfter: true,
+    });
+  } else if (untracked.some(isEligibleForQuickStage)) {
+    el.gitFootHint.textContent = t('点未跟踪文件旁的 + 逐个暂存，或点“暂存本组”添加整组。');
+    el.btnGitPrimary.textContent = t('请先暂存文件');
+    el.btnGitPrimary.disabled = true;
+    el.btnGitPrimary.title = el.gitFootHint.textContent;
+    el.btnGitPrimary.onclick = null;
   } else if (unstagedFiles.length > 0) {
     el.gitFootHint.textContent = t('当前变更均为受保护或受限路径，仅支持查看差异。');
     el.btnGitPrimary.textContent = t('查看改动');
@@ -928,6 +932,12 @@ export function bindGitEvents() {
     renderGitPanel();
   });
   el.btnGitDialogClose?.addEventListener('click', () => el.gitDialog?.close());
+  el.gitDialog?.addEventListener('close', () => {
+    // Native close events can arrive after another review has opened.
+    if (el.gitDialog.open) return;
+    invalidateCommitPlan();
+    invalidatePushPlan();
+  });
   el.gitDialog?.addEventListener('click', (e) => {
     if (e.target === el.gitDialog) el.gitDialog.close();
   });

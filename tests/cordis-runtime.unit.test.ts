@@ -9,6 +9,48 @@ afterEach(async () => {
   expect(root.registry.size).toBe(0);
 });
 
+it('counts one delivery per event across disable, re-enable, unload and reinstall in plain Cordis', async () => {
+  const delivered = vi.fn();
+  const started = vi.fn();
+  const stopped = vi.fn();
+  const enable = () => root.plugin(ctx => { ctx.provide('counterEnabled', {}); });
+  const install = () => root.inject(['counterEnabled'], function counterPlugin(ctx) {
+    started();
+    ctx.events.on('counter-tick', delivered);
+    ctx.effect(() => stopped);
+  });
+  function tick(starts: number, calls: number, stops: number) {
+    root.events.emit('counter-tick');
+    expect(started).toHaveBeenCalledTimes(starts);
+    expect(delivered).toHaveBeenCalledTimes(calls);
+    expect(stopped).toHaveBeenCalledTimes(stops);
+  }
+
+  let counter = await install();
+  let gate: Awaited<ReturnType<typeof enable>> | undefined;
+  try {
+    tick(0, 0, 0); // Registered, waiting for the enabling service.
+    gate = await enable();
+    await counter.await();
+    tick(1, 1, 0);
+    tick(1, 2, 0);
+    await gate.dispose(); // Disable without uninstalling the plugin.
+    await counter.await();
+    tick(1, 2, 1);
+    gate = await enable();
+    await counter.await();
+    tick(2, 3, 1);
+    await counter.dispose();
+    tick(2, 3, 2);
+    counter = await install();
+    tick(3, 4, 2);
+  } finally {
+    await counter.dispose();
+    await gate?.dispose();
+  }
+  tick(3, 4, 3);
+});
+
 it('contains registrations to their owning scope and honors an explicit replacement mask', async () => {
   const global = await openScope(root, 'global');
   try {

@@ -1,6 +1,55 @@
+import { readFileSync } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { WindowSample } from '../core/types.js';
+import type { AgentConfig, CodexWindowPlan, WindowSample } from '../core/types.js';
+import { resolveCodexHome } from './codex-capabilities.js';
+
+type Limits = { defaultTokens: number; maxTokens: number; effectivePercent?: number };
+const catalogs = new Map<string, Map<string, Limits>>();
+export const MIN_CODEX_WINDOW = 32_000;
+
+// Like the model picker, snapshot the CLI's catalog once. Never infer a maximum
+// from the name of a model or another member's CODEX_HOME.
+function modelLimits(agent: AgentConfig): Limits | undefined {
+  if (!agent.model) return;
+  const home = resolveCodexHome(agent.env?.CODEX_HOME ? agent.env : process.env);
+  let catalog = catalogs.get(home);
+  if (!catalog) {
+    catalog = new Map();
+    try {
+      const { models } = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8'));
+      for (const model of models) {
+        if (model?.visibility !== 'list' || typeof model.slug !== 'string') continue;
+        const { context_window: base, max_context_window: max = base, effective_context_window_percent: pct } = model;
+        if (!Number.isSafeInteger(base) || base <= 0 || !Number.isSafeInteger(max) || max < base) continue;
+        catalog.set(model.slug, { defaultTokens: base, maxTokens: max,
+          effectivePercent: Number.isFinite(pct) && pct > 0 && pct <= 100 ? pct : undefined });
+      }
+    } catch { /* Without a catalog, use measured capacity only. */ }
+    catalogs.set(home, catalog);
+  }
+  return catalog.get(agent.model);
+}
+
+export function codexWindowPlan(agent: AgentConfig, override: { model: string; tokens: number } | undefined,
+  sample: WindowSample | undefined, compactRatio: number | undefined): CodexWindowPlan {
+  const limits = modelLimits(agent);
+  const args = agent.extraArgs ?? [];
+  const externalWindow = args.some(arg => arg.includes('model_context_window'));
+  const maxTokens = limits && limits.maxTokens >= MIN_CODEX_WINDOW && !externalWindow
+    ? limits.maxTokens : undefined;
+  const requestedTokens = maxTokens && override && override.model === agent.model &&
+    Number.isSafeInteger(override.tokens) && override.tokens >= MIN_CODEX_WINDOW && override.tokens <= maxTokens
+    ? override.tokens : undefined;
+  // The CLI reports usable tokens after its own reserve. Never substitute
+  // the raw setting for a measurement in the UI, handoff or prompt budget.
+  const predicted = !externalWindow && limits?.effectivePercent
+    ? Math.floor((requestedTokens ?? limits.defaultTokens) * limits.effectivePercent / 100) : undefined;
+  const usable = sample && sample.requestedWindowTokens === requestedTokens ? sample.windowTokens : predicted;
+  const compactAtTokens = compactRatio && usable && !args.some(arg => arg.includes('model_auto_compact_token_limit'))
+    ? Math.floor(usable * compactRatio) : undefined;
+  return { maxTokens, requestedTokens, compactAtTokens };
+}
 
 type Observation = { windowSample?: WindowSample; contextCompacted?: boolean };
 

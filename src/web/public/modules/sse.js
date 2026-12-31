@@ -55,6 +55,11 @@ export function applyStateSync(snapshot, patch = false) {
   );
   const workspaceChanged = nextWorkspaceId !== prevWorkspaceId;
   const scopeChanged = nextScope !== prevScope;
+  if (scopeChanged || (typeof snapshot.epoch === 'number' && snapshot.epoch !== state.epoch) ||
+      (snapshot.capabilities?.comparisonPlugins === true) !== state.comparisonPlugins) {
+    document.querySelector('#plugins-dialog[open]')?.close();
+    document.querySelector('#plugin-project[open]')?.close();
+  }
   if (scopeChanged && prevScope) {
     closeLineageMap();
     document.querySelector('#analytics-dialog[open]')?.close();
@@ -100,6 +105,7 @@ export function applyStateSync(snapshot, patch = false) {
   }
   state.backgroundSessions = !!snapshot.backgroundSessions;
   state.comparisonPlugins = snapshot.capabilities?.comparisonPlugins === true;
+  state.pluginContract = snapshot.capabilities?.pluginCreation;
   state.git.supported = Boolean(snapshot.capabilities?.git);
   state.waitingForWorkspace = !!snapshot.waitingForWorkspace;
   state.waitingInfo = snapshot.waitingInfo || null;
@@ -215,10 +221,8 @@ export function handleWireEvent(ev) {
       if (ev.workspaceId && ev.workspaceId !== state.workspaceId) break;
       if (ev.executionRootId && ev.executionRootId !== state.executionRootId) break;
       if (ev.reason === 'push') state.git.remote = null;
-      if (state.git.status && ev.revision && ev.revision !== state.git.status.revision) {
-        if (state.git.activePlan || el.gitDialog?.open) {
-          state.git.staleNotice = t('仓库状态已发生变化，请刷新并核对后再操作。');
-        }
+      if (el.gitDialog?.open && state.git.status && ev.revision && ev.revision !== state.git.status.revision) {
+        state.git.staleNotice = t('仓库状态已发生变化，请刷新并核对后再操作。');
       }
       // The event may arrive while an older forced request is still in flight.
       // A status read has already populated the server cache for all views.
@@ -246,6 +250,7 @@ export function handleWireEvent(ev) {
         state.registryRevision = ev.workspaces.registryRevision || state.registryRevision;
       }
       if (!state.workspaceId || ev.workspaceId === state.workspaceId) {
+        document.querySelector('#plugins-dialog[open]')?.close();
         state.removedWorkspace = {
           id: ev.workspaceId,
           name: ev.name || ev.workspaceId,
@@ -253,6 +258,8 @@ export function handleWireEvent(ev) {
         };
         if (typeof ev.epoch === 'number') state.epoch = ev.epoch;
         saveSessionDraft(scopeKey());
+        state.pluginCreation = undefined;
+        document.querySelector('#plugin-project[open]')?.close();
         closeAllPopovers();
         state.sessionId = '';
         renderProjectMemory();

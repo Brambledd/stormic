@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { withFixture, runBrowser, fixtureInput, runGit } from './e2e-fixture.mjs';
 
@@ -172,8 +172,40 @@ await withFixture('git', async ({ dir, shotsDir }) => {
     await page.locator('#btn-git-primary').getByText('核对提交 · 1 个文件').waitFor();
     const keepStagedRow = page.locator('#git-files-list .git-file-item', { hasText: 'keep.txt' }).first();
     await keepStagedRow.locator('.git-row-stage-btn').click();
-    await page.locator('#btn-git-primary').getByText('暂存并提交 · 1').waitFor();
+    const primary = page.locator('#btn-git-primary');
+    await primary.getByText('请先暂存文件').waitFor();
+    assert.ok(await primary.isDisabled());
+    assert.equal(gitSync(['diff', '--cached', '--name-only']), '');
     assert.deepEqual(await list.locator('h3').allTextContents(), ['未跟踪']);
+
+    // 3d. The default action may stage tracked edits and deletions, even when a
+    // deleted file has become a directory containing a new, untracked file.
+    const readme = join(cwd, 'README.md');
+    await rm(readme);
+    mkdirSync(readme);
+    writeFileSync(join(readme, 'local.txt'), 'private draft\n');
+    writeFileSync(join(cwd, nestedRel), 'export const status = "tracked edit";\n');
+    await page.locator('#btn-git-refresh').click();
+    await primary.getByText('暂存并核对 · 2').waitFor();
+    assert.match(await page.locator('#git-foot-hint').innerText(), /未跟踪文件需手动暂存/);
+    assert.equal(await group('未跟踪').locator('.git-file-row').count(), 2);
+    await page.screenshot({ path: join(shotsDir, 'tracked-only.png') });
+    const headBeforeReview = gitSync(['rev-parse', 'HEAD']);
+    await primary.click();
+    await page.locator('#git-dialog[open] .git-review-list').waitFor();
+    assert.equal(await page.locator('.git-review-list .git-file-row').count(), 2);
+    assert.deepEqual(gitSync(['diff', '--cached', '--name-status']).split('\n'), ['D\tREADME.md', 'M\t' + nestedRel]);
+    assert.deepEqual(gitSync(['ls-files', '--others', '--exclude-standard']).split('\n'), ['README.md/local.txt', 'keep.txt']);
+    await page.locator('#btn-git-dialog-close').click();
+    await page.waitForFunction(async () => !(await import('/modules/state.js')).state.git.activePlan);
+    assert.equal(gitSync(['rev-parse', 'HEAD']), headBeforeReview);
+    await group('已暂存').getByRole('button', { name: '全部取消' }).click();
+    await primary.getByText('暂存并核对 · 2').waitFor();
+    await rm(join(readme, 'local.txt'));
+    await rmdir(readme);
+    gitSync(['restore', '--', 'README.md', nestedRel]);
+    await page.locator('#btn-git-refresh').click();
+    await primary.getByText('请先暂存文件').waitFor();
 
     // Peer updates the tracked branch. A read must not touch refs or the dirty worktree.
     const peer = await mkdtemp(join(tmpdir(), 'bs-peer-'));

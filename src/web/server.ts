@@ -19,6 +19,7 @@ import { resolveDecisionChain } from '../core/decision-policy.js';
 import { getProjectMemoryPath, loadProjectMemory, saveProjectMemory } from '../core/memory.js';
 import { formatUserMessagePayload } from '../core/lineage.js';
 import { TaskNotAcceptedError } from '../core/room.js';
+import { checkProject, pluginArchive } from '../core/plugin-project.js';
 import { ImageInputError, parseImages, readImage } from '../core/images.js';
 import { AttachmentInputError, MAX_TOTAL_ATTACHMENT_BYTES, parseAttachments, readAttachment } from '../core/attachments.js';
 import { SessionStore } from '../core/store.js';
@@ -733,6 +734,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       if (method !== 'GET') {
         const isSafePost =
           pathname === '/api/stop' ||
+          pathname === '/api/plugins/project' ||
           gitRead ||
           pathname === '/api/sessions/lineage/preview' ||
           pathname === '/api/files/preview' ||
@@ -740,6 +742,23 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           pathname === '/api/agents/test' ||
           pathname === '/api/agents/discover-cli';
         checkRoom(!isSafePost);
+      }
+
+      if (method === 'POST' && pathname === '/api/plugins/project') {
+        const { draftId, definition, download } = await readBody();
+        if ((draftId === undefined) === (definition === undefined) ||
+            (draftId !== undefined && typeof draftId !== 'string')) throw new RequestError(400, '请选择一份插件定义。');
+        const value = typeof draftId === 'string' ? room.pluginDefinition(draftId) : definition;
+        let checked;
+        try { checked = checkProject(value); }
+        catch (err) { throw new RequestError(400, err instanceof Error ? err.message : '插件定义无效'); }
+        if (download !== true) return sendJson(res, 200, checked);
+        const data = await pluginArchive(checked.definition);
+        checkRoom();
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store',
+          'Content-Disposition': 'attachment; filename="' + checked.definition.name + '.zip"' });
+        res.end(data);
+        return;
       }
 
       if (method === 'POST' && pathname === '/api/files/preview') {
@@ -1223,12 +1242,27 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           return;
         }
         const branchRefInput = normalizeBranchRefInput(body.branchRef);
+        const creation = body.pluginCreation;
+        let baseDraftId: string | undefined;
+        if (creation !== undefined) {
+          if (!creation || typeof creation !== 'object' || Array.isArray(creation) ||
+              Object.keys(creation).some(k => k !== 'baseDraftId' && k !== 'version') ||
+              !('version' in creation) || creation.version !== 1 || !id || !body.sessionId ||
+              uploadPost || images || attachments || body.quote || body.branchRef || body.branchRefs ||
+              expectedAgentId || expectedTurnId || requestedMode !== 'auto' || body.steer || priority !== 'normal')
+            throw new RequestError(400, '请在普通消息中单独发送插件需求。');
+          if ('baseDraftId' in creation) {
+            if (typeof creation.baseDraftId !== 'string' || !creation.baseDraftId || creation.baseDraftId.length > 64)
+              throw new RequestError(400, '草案编号无效。');
+            baseDraftId = creation.baseDraftId;
+          }
+        }
         const group = body.branchRefs === undefined ? undefined : normalizeBranchRefs(body.branchRefs);
         if (group && branchRefInput) throw new RequestError(400, '请仅指定一种分支引用。');
         const key = id ? JSON.stringify([runtime.id, room.sessionId, id]) : '';
         const digest = key
           ? createHash('sha256').update(JSON.stringify([text, requestedMode, priority, body.quote, group ?? branchRefInput, expectedAgentId, expectedTurnId,
-              images?.map(image => image.hash), attachments?.map(a => a.hash)])).digest('hex')
+              images?.map(image => image.hash), attachments?.map(a => a.hash), creation && [1, baseDraftId]])).digest('hex')
           : '';
         const previous = admissions.get(key);
         if (previous) {
@@ -1245,11 +1279,14 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           loadSourceRecord: (sid) => runtime.loadCommittedSessionRecord(sid),
           listSummaries: () => runtime.listSessionSummariesForLineage(),
         });
-        const { completion, ...routes } = room.acceptUserMessage(text, {
-          mode: requestedMode, priority, quote, branchRef: groupRefs ?? branchRef, images, attachments,
-          expectedAgentId: expectedAgentId as string | undefined,
-          expectedTurnId: expectedTurnId as string | undefined,
-        });
+        if (creation) requireIdleRoom();
+        const { completion, ...routes } = creation
+          ? room.acceptPluginCreation(text, id as string, baseDraftId, hub.pluginActivation(capturedScope).signal)
+          : room.acceptUserMessage(text, {
+            mode: requestedMode, priority, quote, branchRef: groupRefs ?? branchRef, images, attachments,
+            expectedAgentId: expectedAgentId as string | undefined,
+            expectedTurnId: expectedTurnId as string | undefined,
+          });
         const receipt = {
           ok: true,
           mode: requestedMode,
@@ -1591,6 +1628,22 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         return;
       }
 
+      if (method === 'PATCH' && pathname === '/api/context/window') {
+        const { agentId, size } = await readBody(true);
+        if ((agentId !== null && typeof agentId !== 'string') || (size !== null && typeof size !== 'number')) {
+          throw new RequestError(400, '窗口设置无效。');
+        }
+        try {
+          room.setContextWindow(agentId, size);
+        } catch (err) {
+          if (err instanceof RangeError) throw new RequestError(400, err.message);
+          throw err;
+        }
+        hub.broadcastStateSync(runtime, false, room);
+        sendJson(res, 200, { contextHealth: room.getContextHealth() });
+        return;
+      }
+
       if (method === 'POST' && pathname === '/api/context/maintenance/cancel') {
         await readBody(false);
         const canceled = room.cancelMaintenance();
@@ -1669,6 +1722,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 
       if (method === 'POST' && pathname === '/api/compare-replies/view') {
         if (!comparisonPlugins) throw new RequestError(404, '对比插件未启用。');
+        const activation = hub.pluginActivation(capturedScope);
         const { sessionId, comparisonMode, consensus, divergences } = await readBody();
         if (sessionId !== room.sessionId) throw new RequestError(409, '会话已切换。');
         if (!isComparisonMode(comparisonMode) ||
@@ -1676,13 +1730,18 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
             typeof divergences !== 'number' || !Number.isInteger(divergences) || divergences < 0 || divergences > 6) {
           throw new RequestError(400, '无效的对比展示参数。');
         }
-        const display = await comparisonPresentation(runtime.id + '/' + room.sessionId, comparisonMode, consensus, divergences);
+        activation.check();
+        const display = await comparisonPresentation(runtime.id + '/' + room.sessionId, comparisonMode,
+          consensus, divergences, activation.signal);
+        activation.check();
         checkRoom();
         sendJson(res, 200, { ok: true, ...display });
         return;
       }
 
       if (method === 'POST' && (pathname === '/api/reanswer' || pathname === '/api/compare-replies')) {
+        const capturedActivation = comparisonPlugins && pathname === '/api/compare-replies'
+          ? hub.pluginActivation(capturedScope) : undefined;
         const body = await readBody(true);
         requireIdleRoom();
         if (body.sessionId !== undefined && body.sessionId !== room.sessionId) throw new RequestError(409, '会话已切换。');
@@ -1693,6 +1752,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           if (typeof id !== 'string') throw new RequestError(400, '请选择再答成员。');
           startProtocol(res, () => room.reanswer(seq, id));
         } else {
+          const activation = isComparisonMode(body.comparisonMode) ? capturedActivation : undefined;
+          activation?.check();
           const ids = body.messageSeqs;
           if (!Array.isArray(ids) || ids.length > 6 || !ids.every(Number.isSafeInteger)) throw new RequestError(400, '请选择有效回答。');
           const pendingComparison = room.compareReplies(seq, ids,
@@ -1701,9 +1762,11 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           if (room.isBusy) runtime.track(room, pendingComparison, () => { /* Errors go to the HTTP caller. */ });
           const comparison = await pendingComparison;
           checkRoom();
-          if (!comparison.fallbackMarkdown && comparisonPlugins && isComparisonMode(body.comparisonMode)) {
+          activation?.check();
+          if (!comparison.fallbackMarkdown && activation) {
             const display = await comparisonPresentation(runtime.id + '/' + room.sessionId, body.comparisonMode,
-              comparison.consensus.length, comparison.divergences.length);
+              comparison.consensus.length, comparison.divergences.length, activation.signal);
+            activation.check();
             checkRoom();
             sendJson(res, 200, { ok: true, comparison, ...display });
           } else {

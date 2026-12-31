@@ -71,6 +71,15 @@ if (process.argv.includes('--serve')) {
       await screenshot('03-recovery');
       await select.selectOption('ab');
       await page.locator('.reply-view-badge').waitFor();
+      const pluginMode = page.locator('#plugins-mode');
+      await page.locator('#btn-plugins').click();
+      assert.equal(await pluginMode.inputValue(), 'ab');
+      await pluginMode.selectOption('shadow');
+      assert.deepEqual(await page.locator('.plugin-status').allTextContents(), ['仅观察', '仅观察']);
+      await pluginMode.selectOption('b');
+      assert.deepEqual(await page.locator('.plugin-status').allTextContents(), ['已关闭', '已启用']);
+      await page.keyboard.press('Escape');
+      assert.equal(await select.inputValue(), 'ab'); // Existing results keep their own choice.
       assert.equal(app.calls.length, 1);
       await page.locator('.session-item[data-pass-room=b]').click();
       await page.locator('.session-item.active[data-pass-room=b]').waitFor();
@@ -82,7 +91,8 @@ if (process.argv.includes('--serve')) {
       await page.locator('.session-item.active[data-pass-room=a]').waitFor();
       await compare.click();
       await page.locator('.reply-view-badge').waitFor();
-      assert.equal(await select.inputValue(), 'ab');
+      assert.equal(await select.inputValue(), 'b');
+      assert.equal(await topic.textContent(), '共同点');
       await page.setViewportSize({ width: 390, height: 844 });
       await select.selectOption('off');
       assert.equal(await topic.textContent(), '共同点');
